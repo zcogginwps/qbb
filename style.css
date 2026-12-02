@@ -253,6 +253,15 @@ select {
   .bar h1 { font-size: 17px; }
   .menu-btn { max-width: 34vw; }
 }
+/* At phone width five controls in one row squeezed the date select down to a bare chevron,
+   so the picker gets a row of its own under the title. */
+@media (max-width: 520px) {
+  .bar { flex-wrap: wrap; row-gap: 8px; }
+  .bar h1 { flex: 1 1 auto; }
+  .menu-btn { max-width: none; }
+  .picker { order: 3; flex: 1 0 100%; }
+  .picker select { font-size: 13.5px; }
+}
 @media (max-width: 400px) {
   .team .name { font-size: 15px; }
   .team .rec { font-size: 11px; }
