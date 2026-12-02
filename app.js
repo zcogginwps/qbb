@@ -1,0 +1,1427 @@
+/* QBB — Quad Box Buddy. One scoreboard across every televised league, re-sorted by how
+ * worth watching each game is.
+ *
+ * v1 scope, settled with Zane: TIERS AND ORDERING ONLY. There is deliberately no alert or
+ * watch colour layer yet — those need per-sport calibration and the soccer/hockey
+ * discriminator is still unsolved, so shipping them now would mean rules that never fire.
+ *
+ * Nothing in this file names a league: everything league-specific comes from LEAGUES
+ * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
+ */
+
+const APP_VERSION = '1';
+const VERSION_URL = 'version.json';
+const LIVE_POLL_MS = 15000;
+const IDLE_POLL_MS = 60000;
+const REORDER_MS = 1500;
+const DEMO = new URLSearchParams(location.search).has('demo');
+const DEMO_SHUFFLE = new URLSearchParams(location.search).get('demo') === 'shuffle';
+
+/* ---------- storage ----------
+ * GitHub Pages serves every QBB app from the same origin, so localStorage is shared with the
+ * football and NCAAM apps (which use `ua_` and `qbbm_`). This one uses `qbb_`, and anything
+ * league-scoped is namespaced AGAIN per league, or switching leagues would read the wrong
+ * league's filters and favourites.
+ */
+const store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem(`qbb_${key}`); return v ? JSON.parse(v) : fallback; }
+    catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(`qbb_${key}`, JSON.stringify(value)); } catch { /* private mode */ }
+  },
+};
+const lkey = (lg, k) => `${lg}.${k}`;           // per-league namespace
+const lget = (lg, k, fb) => store.get(lkey(lg, k), fb);
+const lset = (lg, k, v) => store.set(lkey(lg, k), v);
+
+/* ---------- selection state ---------- */
+let enabled = new Set(store.get('enabled', LEAGUE_ORDER).filter(k => LEAGUES[k]));
+if (!enabled.size) enabled = new Set(LEAGUE_ORDER);
+let combine = store.get('combine', false);
+let single = store.get('single', null);
+let multi = new Set(store.get('multi', []).filter(k => LEAGUES[k]));
+
+// First open with nothing stored: prefer a league that is actually playing today.
+if (!single || (single !== 'favorites' && !LEAGUES[single])) {
+  const month = new Date().getMonth() + 1;
+  single = LEAGUE_ORDER.find(k => enabled.has(k) && inSeason(k, month)) || LEAGUE_ORDER[0];
+}
+if (!enabled.has(single) && single !== 'favorites') single = [...enabled][0];
+
+const favoritesView = () => !combine && single === 'favorites';
+function activeLeagues() {
+  const on = LEAGUE_ORDER.filter(k => enabled.has(k));
+  if (combine) {
+    const picked = on.filter(k => multi.has(k));
+    return picked.length ? picked : on;
+  }
+  if (favoritesView()) return on;
+  return on.includes(single) ? [single] : on.slice(0, 1);
+}
+function saveSelection() {
+  store.set('enabled', [...enabled]);
+  store.set('combine', combine);
+  store.set('single', single);
+  store.set('multi', [...multi]);
+}
+
+/* ---------- favourites (per league) ---------- */
+// Two sources: games starred directly, and favourite teams (every game they play is starred
+// automatically). Un-starring a game that is only starred through its team records an
+// exclusion, so the team stays favourited but that one game does not.
+const favGames = {}, favExcluded = {}, favTeams = {};
+for (const lg of LEAGUE_ORDER) {
+  favGames[lg] = new Set(lget(lg, 'favs', []));
+  favExcluded[lg] = new Set(lget(lg, 'favx', []));
+  favTeams[lg] = lget(lg, 'favteams', []);
+}
+const favTeamIds = lg => new Set((favTeams[lg] || []).map(t => t.id));
+function isTeamFavorite(g) {
+  const ids = favTeamIds(g.league);
+  return ids.has(g.home.id) || ids.has(g.away.id);
+}
+function isFavoriteGame(g) {
+  return !favExcluded[g.league].has(g.id) && (favGames[g.league].has(g.id) || isTeamFavorite(g));
+}
+function toggleFavorite(id) {
+  const g = games.find(x => x.id === id);
+  if (!g) return;
+  const lg = g.league;
+  if (isFavoriteGame(g)) {
+    favGames[lg].delete(id);
+    if (isTeamFavorite(g)) favExcluded[lg].add(id);
+  } else {
+    favExcluded[lg].delete(id);
+    if (!isTeamFavorite(g)) favGames[lg].add(id);
+  }
+  lset(lg, 'favs', [...favGames[lg]]);
+  lset(lg, 'favx', [...favExcluded[lg]]);
+  render();
+}
+
+/* ---------- odds cache ----------
+ * The scoreboard drops `odds` the moment a game starts, but the per-game endpoint keeps it
+ * through the final. Remember every line seen, keyed by game id, and backfill the rest so
+ * someone opening the app mid-game still sees who was favoured.
+ */
+const oddsCache = store.get('odds', {});
+const oddsAttempts = new Map();
+const ODDS_RETRY_MS = 10 * 60 * 1000;
+
+/* ---------- conference / division groups ----------
+ * Built at runtime from each league's standings tree, because pro teams carry no
+ * conferenceId at all. Cached for a week. A league whose groups have not loaded yet simply
+ * shows every game, so the board is never empty while this is in flight.
+ */
+const GROUPS_TTL_MS = 7 * 24 * 3600 * 1000;
+const groupsByLeague = {};     // lg -> [{id, name, short, teams}]
+const teamGroup = {};          // lg -> Map(teamId -> group id)
+const groupsLoading = new Set();
+
+function applyGroups(lg, raw) {
+  const L = LEAGUES[lg];
+  let groups;
+  if (L.majors) {
+    // Too many conferences for one chip each: the named ones get their own and everything
+    // else rolls into "Other", so no game is ever unfilterable.
+    const majors = raw.filter(g => L.majors.includes(g.id));
+    const rest = raw.filter(g => !L.majors.includes(g.id));
+    groups = L.majors.map(id => majors.find(g => g.id === id)).filter(Boolean);
+    if (rest.length) {
+      // Keep each team's own conference name on it, so the picker can still say which
+      // conference a team is in even though the chip just says "Other".
+      groups.push({
+        id: 'other', name: 'Other',
+        teams: rest.flatMap(g => g.teams.map(t => ({ ...t, conf: g.name }))),
+      });
+    }
+  } else {
+    groups = raw;
+  }
+  groups = groups.map(g => ({
+    ...g,
+    short: g.id === 'other' ? 'Other' : shortGroupName(g.name),
+    teams: g.teams.map(t => ({ ...t, conf: t.conf || g.name })),
+  }));
+  groupsByLeague[lg] = groups;
+  const map = new Map();
+  for (const g of groups) for (const t of g.teams) map.set(t.id, g.id);
+  teamGroup[lg] = map;
+}
+
+async function loadGroups(lg) {
+  if (groupsByLeague[lg] || groupsLoading.has(lg)) return;
+  const cached = lget(lg, 'groups', null);
+  if (cached && Date.now() - cached.at < GROUPS_TTL_MS && cached.raw) {
+    applyGroups(lg, cached.raw);
+    renderFilters();
+    return;
+  }
+  groupsLoading.add(lg);
+  try {
+    const raw = await ESPN.fetchGroups(LEAGUES[lg]);
+    lset(lg, 'groups', { at: Date.now(), raw });
+    applyGroups(lg, raw);
+    renderFilters();
+    render();
+  } catch { /* leave the league unfiltered rather than empty */ }
+  finally { groupsLoading.delete(lg); }
+}
+
+// A league with one group (a flat table like the Premier League) has nothing to filter by.
+const hasGroups = lg => (groupsByLeague[lg] || []).length > 1;
+
+const filterState = {};  // lg -> Set of group ids, plus 'fav' and 'top25'
+function filtersFor(lg) {
+  if (!filterState[lg]) {
+    const saved = lget(lg, 'filters', null);
+    filterState[lg] = new Set(saved || []);
+    if (!saved) filterState[lg].add('all');   // 'all' means "nothing excluded yet"
+  }
+  return filterState[lg];
+}
+function passesFilters(g) {
+  const lg = g.league;
+  const f = filtersFor(lg);
+  if (f.has('all')) return true;
+  if (f.has('fav') && isFavoriteGame(g)) return true;
+  if (f.has('top25') && (g.home.curated || g.away.curated)) return true;
+  if (!hasGroups(lg)) return true;
+  const map = teamGroup[lg];
+  if (!map) return true;
+  return f.has(map.get(g.home.id)) || f.has(map.get(g.away.id));
+}
+function toggleFilter(lg, key) {
+  const f = filtersFor(lg);
+  if (f.has('all')) {
+    // Leaving "everything" for the first time: start from every chip on, then drop this one.
+    f.delete('all');
+    for (const g of groupsByLeague[lg] || []) f.add(g.id);
+    f.add('fav');
+    if (LEAGUES[lg].hasRankings) f.add('top25');
+  }
+  if (f.has(key)) f.delete(key); else f.add(key);
+  if (![...f].some(k => k !== 'fav' && k !== 'top25')) f.add('all');  // never an empty board
+  lset(lg, 'filters', [...f]);
+  renderFilters();
+  render();
+}
+function resetFilters(lg) {
+  filterState[lg] = new Set(['all']);
+  lset(lg, 'filters', ['all']);
+  renderFilters();
+  render();
+}
+
+/* ---------- game math ----------
+ * Each sport reports time differently, so everything below funnels into two shared numbers:
+ * `fractionLeft` (how much of the game is still to play, 0..1) and `tierOf`.
+ */
+function diff(g) { return Math.abs(g.home.score - g.away.score); }
+function isLive(g) { return g.state === 'in'; }
+const L_OF = g => LEAGUES[g.league];
+
+function isBreak(g) {
+  const L = L_OF(g);
+  if (g.state !== 'in') return false;
+  if (/HALFTIME/.test(g.statusName)) return true;
+  if (L.clock === 'down' && L.breakAfter) return g.period === L.breakAfter && g.clock === 0;
+  return false;
+}
+function isEndOfPeriod(g) { return g.state === 'in' && /END_PERIOD|END_OF/.test(g.statusName); }
+
+// Minutes of soccer played. ESPN's displayClock reads like "67'" or "90'+8'", so the leading
+// number is the minute; the stoppage-time addition is deliberately ignored.
+function soccerMinute(g) {
+  const m = /(\d+)/.exec(g.displayClock || '');
+  if (m) return Number(m[1]);
+  return g.period >= 2 ? 45 : 0;
+}
+
+// Outs already recorded. The only way a clockless sport can say how much is left.
+function outsDone(g) {
+  const L = L_OF(g);
+  const b = g.bases || {};
+  const inning = Math.max(1, g.period || 1);
+  const halves = (inning - 1) * 2 + (b.topHalf === false ? 1 : 0);
+  return halves * L.outsPerInning + (typeof b.outs === 'number' ? b.outs : 0);
+}
+
+function fractionLeft(g) {
+  const L = L_OF(g);
+  if (g.state === 'post') return 0;
+  if (g.state !== 'in') return 1;
+  if (L.clock === 'up') return Math.max(0, (L.regMinutes - soccerMinute(g)) / L.regMinutes);
+  if (L.clock === 'innings') {
+    const total = L.regPeriods * 2 * L.outsPerInning;
+    return Math.max(0, (total - outsDone(g)) / total);
+  }
+  const reg = L.regPeriods * L.periodSeconds;
+  if (g.period > L.regPeriods) return 0;              // overtime: regulation is spent
+  if (g.period <= 0) return 1;
+  const secs = isBreak(g) ? (L.regPeriods - g.period) * L.periodSeconds
+                          : (L.regPeriods - g.period) * L.periodSeconds + g.clock;
+  return Math.max(0, Math.min(1, secs / reg));
+}
+
+/* The cross-sport ordering key. Two minutes of NFL clock is about ten real minutes, two of
+ * NBA about six and two of soccer about two, so game-clock time cannot order a combined
+ * board. Estimated REAL minutes remaining can.
+ *
+ * This key carries the whole ordering inside a tier, because Zane chose pure equal footing:
+ * there is no per-league prominence weight, by decision. Do not add one.
+ */
+function realMinutesLeft(g) {
+  if (g.state !== 'in') return 0;
+  return fractionLeft(g) * L_OF(g).broadcastMinutes;
+}
+
+// Minutes still on the clock, for basketball's reach curve. In overtime this reads the
+// overtime clock rather than 0, or reach would collapse to a single possession.
+function minutesLeftForReach(g) {
+  const L = L_OF(g);
+  if (g.state !== 'in') return 0;
+  if (g.period > L.regPeriods) return g.clock / 60;
+  return fractionLeft(g) * L.regPeriods * L.periodSeconds / 60;
+}
+
+function reachOf(g) {
+  const L = L_OF(g), R = L.reach;
+  const total = g.home.score + g.away.score;
+  return Math.max(Math.min(
+    Math.max(total / R.div, R.floor),
+    R.cap,
+    R.perMin * minutesLeftForReach(g) + R.base), 1);
+}
+
+/* The tier a game sits in. Basketball's is sticky — it only moves once the game clears the
+ * next line by `slack`, so one basket either side of a boundary cannot make a card jump back
+ * and forth. In-memory only: after a reload a game starts from its true tier, which is where
+ * the hysteresis would have settled anyway.
+ */
+const bandState = new Map();
+function reachTier(g) {
+  const L = L_OF(g), R = L.reach, t = L.tier;
+  const slot = band => (band < t.bands ? band : t.bottomSlot);
+  if (diff(g) <= R.always) { bandState.set(g.id, 1); return 1; }
+  const a = Math.max(diff(g), 0.5) / reachOf(g);
+  let raw = R.cuts.length + 1;
+  for (let i = 0; i < R.cuts.length; i++) if (a <= R.cuts[i]) { raw = i + 1; break; }
+  const prev = bandState.get(g.id);
+  if (prev === undefined) { bandState.set(g.id, raw); return slot(raw); }
+  let band = prev;
+  if (raw < prev) {
+    if (a <= R.cuts[raw - 1] * (1 - R.slack)) band = raw;
+  } else if (raw > prev) {
+    const line = prev <= R.cuts.length ? R.cuts[prev - 1] : Infinity;
+    if (a >= line * (1 + R.slack)) band = raw;
+  }
+  bandState.set(g.id, band);
+  return slot(band);
+}
+
+function tierOf(g) {
+  const L = L_OF(g), t = L.tier;
+  if (t.rule === 'reach') return reachTier(g);
+  const m = diff(g);
+  const band = t.rule === 'tie'
+    ? Math.min(m + 1, t.bands)
+    : Math.min(Math.max(1, Math.ceil(m / t.unit)), t.bands);
+  return band < t.bands ? band : t.bottomSlot;
+}
+
+// What goes on the card: the margin in that sport's own words, not the tier number.
+function tierLabel(g) {
+  const L = L_OF(g), m = diff(g);
+  if (m === 0) return 'Tied';
+  const n = Math.ceil(m / (L.unitDiv || 1));
+  return `${n} ${L.unitName}${n === 1 ? '' : 's'}`;
+}
+
+// How one-sided the matchup looked beforehand, 0 (coin flip) to 1 (lock. Used to sort
+// Upcoming. Derived from the moneyline, which exists in every league, rather than the point
+// spread, which is only a real number in football and basketball.
+function pregameEdge(g) {
+  const p = g.fav && g.fav.prob;
+  if (p) return Math.abs(p.home - p.away);
+  if (g.fav && typeof g.fav.points === 'number') return Math.min(1, g.fav.points / 28);
+  return 1;
+}
+
+function isDelayed(g) {
+  return g.state !== 'post' && /DELAY|SUSPEND|HALT|POSTPONE|CANCEL/.test(g.statusName);
+}
+// ESPN flags games "in progress" before they actually start, so without this a 0-0 game
+// rockets to the top of the board as a tie.
+function isNewGame(g) {
+  const L = L_OF(g);
+  if (!isLive(g)) return false;
+  if (L.clock === 'down') return g.period <= 1 && g.clock >= (L.newGameSeconds || 0);
+  if (L.clock === 'up') return soccerMinute(g) <= 3;
+  if (L.clock === 'innings') return (g.period || 1) <= 1 && outsDone(g) < 3;
+  return false;
+}
+// Around a period break ESPN flips the clock between 0:00 and the full period length and the
+// period number can lag or lead, which scrambles the time-left maths. Games in that state
+// keep whatever spot they already had.
+function isClockUnstable(g) {
+  const L = L_OF(g);
+  if (L.clock !== 'down' || !isLive(g)) return false;
+  if (g.period < 1 || g.period > L.regPeriods || isBreak(g)) return false;
+  return g.clock === 0 || g.clock === L.periodSeconds;
+}
+
+function winner(g) {
+  return g.state === 'post' && g.home.score !== g.away.score
+    ? (g.home.score > g.away.score ? g.home : g.away) : null;
+}
+function bestRanks(g) {
+  return [g.home.curated || 99, g.away.curated || 99].sort((a, b) => a - b);
+}
+
+function compareGames(a, b) {
+  const bucket = g => (g.state === 'in' ? 0 : g.state === 'pre' ? 1 : 2);
+  const ba = bucket(a), bb = bucket(b);
+  if (ba !== bb) return ba - bb;
+  const fav = isFavoriteGame(b) - isFavoriteGame(a);
+  if (ba === 0) {
+    // Live: starred first, then tier, then least REAL time remaining, then margin.
+    // a.tier is set once per render, not here: the comparator runs many times per sort.
+    return fav || a.tier - b.tier
+      || realMinutesLeft(a) - realMinutesLeft(b) || diff(a) - diff(b);
+  }
+  if (ba === 1) {
+    // Upcoming: kickoff, then the tightest matchup, then the best-ranked one.
+    const [a1, a2] = bestRanks(a), [b1, b2] = bestRanks(b);
+    return fav || a.date - b.date || pregameEdge(a) - pregameEdge(b) || a1 - b1 || a2 - b2;
+  }
+  return fav || b.date - a.date;   // Final: most recent first
+}
+
+/* ---------- elements ---------- */
+const byId = id => document.getElementById(id);
+const els = {
+  lists: { in: byId('list-live'), pre: byId('list-pre'), post: byId('list-post') },
+  groups: { in: byId('group-live'), pre: byId('group-pre'), post: byId('group-post') },
+  empty: byId('empty'), error: byId('error'), updated: byId('updated'), hint: byId('hint'),
+  filters: byId('filters'), combinedFilters: byId('combined-filters'),
+  confExpander: byId('conf-expander'), confGroups: byId('conf-groups'), confSummary: byId('conf-summary'),
+  pickerDay: byId('picker-day'), pickerWeek: byId('picker-week'),
+  dateSelect: byId('date-select'), datePrev: byId('date-prev'), dateNext: byId('date-next'),
+  weekSelect: byId('week-select'),
+  leagueBtn: byId('league-btn'), leagueLabel: byId('league-btn-label'), leagueMenu: byId('league-menu'),
+  settingsBtn: byId('settings-btn'), refreshBtn: byId('refresh-btn'),
+  panel: byId('panel'), panelBack: byId('panel-back'), panelClose: byId('panel-close'),
+  panelTitle: byId('panel-title'), panelBody: byId('panel-body'), panelFoot: byId('panel-foot'),
+};
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g,
+    ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+}
+
+/* ---------- calendar ---------- */
+let selectedDate = (() => {
+  const d = new URLSearchParams(location.search).get('date');
+  return d && /^\d{8}$/.test(d) ? d : null;
+})();
+let servedDate = null;
+let calendarDates = [];
+const weekSel = {};      // lg -> { week, seasontype }
+const weekBlocks = {};   // lg -> calendar blocks from the feed
+
+function localDateKey(d = new Date()) {
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+}
+function shiftDate(key, days) {
+  const d = new Date(`${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return localDateKey(d);
+}
+function fmtDateKey(key) {
+  const d = new Date(`${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T12:00:00`);
+  const pretty = d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  return key === localDateKey() ? `Today · ${pretty}` : pretty;
+}
+
+// A combined board always uses a date, because the leagues on it do not share a calendar.
+// A single week-based league uses its own week picker.
+function usingWeeks() {
+  const act = activeLeagues();
+  return !combine && !favoritesView() && act.length === 1 && LEAGUES[act[0]].calendar === 'week';
+}
+
+function renderPickers() {
+  const weeks = usingWeeks();
+  els.pickerWeek.hidden = !weeks;
+  els.pickerDay.hidden = weeks;
+  if (weeks) renderWeekSelect(); else renderDateSelect();
+}
+
+function renderDateSelect() {
+  const active = selectedDate || servedDate || localDateKey();
+  els.datePrev.disabled = els.dateNext.disabled = false;
+  const keys = [...new Set([...calendarDates, active, localDateKey()].filter(Boolean))].sort();
+  els.dateSelect.innerHTML = keys.map(k =>
+    `<option value="${k}"${k === active ? ' selected' : ''}>${esc(fmtDateKey(k))}</option>`).join('');
+}
+
+function renderWeekSelect() {
+  const lg = activeLeagues()[0];
+  const blocks = weekBlocks[lg] || [];
+  if (!blocks.length) { els.weekSelect.innerHTML = '<option>Loading…</option>'; return; }
+  const sel = weekSel[lg] || {};
+  // Postseason entries are named rounds ("Wild Card", "Super Bowl"), never numbers, so the
+  // label always comes from the feed rather than being formatted from the number.
+  els.weekSelect.innerHTML = blocks.map(b => {
+    const opts = b.weeks.map(w => {
+      const value = `${b.seasontype}:${w.value}`;
+      const on = sel.seasontype === b.seasontype && sel.week === w.value;
+      return `<option value="${value}"${on ? ' selected' : ''}>${esc(w.label)}</option>`;
+    }).join('');
+    return `<optgroup label="${esc(b.label)}">${opts}</optgroup>`;
+  }).join('');
+}
+
+/* ---------- fetching ---------- */
+let games = [];
+let lastFetched = null;
+let pollTimer = null;
+let inflight = false;
+let refetchWanted = false;
+
+async function checkForNewBuild() {
+  try {
+    const res = await fetch(`${VERSION_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const { v } = await res.json();
+    if (!v || v === APP_VERSION) return;
+    if (sessionStorage.getItem('qbb_reloaded_for') === v) return;   // one attempt per build
+    sessionStorage.setItem('qbb_reloaded_for', v);
+    // Deliberately NOT location.reload(): the iOS home-screen app answers that from its
+    // cached index.html, which still points at the old script.
+    const url = new URL(location.href);
+    url.searchParams.set('v', v);
+    location.replace(url);
+  } catch { /* offline */ }
+}
+
+async function fetchLeague(lg) {
+  const L = LEAGUES[lg];
+  const opt = {};
+  if (usingWeeks() && activeLeagues()[0] === lg) {
+    const sel = weekSel[lg];
+    if (sel) { opt.week = sel.week; opt.seasontype = sel.seasontype; }
+  } else {
+    opt.date = selectedDate || localDateKey();
+  }
+  const data = await ESPN.fetchJson(ESPN.scoreboardUrl(L, opt));
+  const cal = ESPN.parseCalendar(L, data);
+  if (L.calendar === 'week') {
+    weekBlocks[lg] = cal.blocks;
+    if (!weekSel[lg] && cal.week) weekSel[lg] = { week: cal.week, seasontype: cal.seasontype };
+  } else if (cal.dates) {
+    for (const d of cal.dates) if (!calendarDates.includes(d)) calendarDates.push(d);
+    calendarDates.sort();
+    // eventsDate is null for every pro league, and even where present it can name the NEXT
+    // day with games, so it is only ever used as a hint and never as "today".
+    if (cal.served && !servedDate) servedDate = cal.served;
+  }
+  return (data.events || []).map(ev => ESPN.parseEvent(L, ev, oddsCache)).filter(Boolean);
+}
+
+async function refresh() {
+  if (inflight) { refetchWanted = true; return; }
+  inflight = true;
+  els.refreshBtn.classList.add('spin');
+  checkForNewBuild();
+  const wanted = JSON.stringify([combine, single, [...multi], selectedDate]);
+  try {
+    const leagues = activeLeagues();
+    for (const lg of leagues) loadGroups(lg);
+    const results = await Promise.allSettled(leagues.map(fetchLeague));
+    if (JSON.stringify([combine, single, [...multi], selectedDate]) !== wanted) return;
+    const failed = [];
+    let out = [];
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') out = out.concat(r.value);
+      else failed.push(LEAGUES[leagues[i]].short);
+    });
+    games = DEMO ? applyDemo(out) : out;
+    store.set('odds', oddsCache);
+    lastFetched = new Date();
+    byId('demo-badge').hidden = !DEMO;
+    if (failed.length && !out.length) throw new Error(`no response for ${failed.join(', ')}`);
+    els.error.hidden = !failed.length;
+    if (failed.length) els.error.textContent = `Could not load ${failed.join(', ')}.`;
+    renderPickers();
+    render();
+    backfillOdds(games);
+  } catch (err) {
+    els.error.textContent = `Could not load scores: ${err.message}`;
+    els.error.hidden = false;
+  } finally {
+    inflight = false;
+    els.refreshBtn.classList.remove('spin');
+    updateStamp();
+    schedule();
+    if (refetchWanted) { refetchWanted = false; refresh(); }
+  }
+}
+
+async function backfillOdds(list) {
+  const now = Date.now();
+  const missing = list.filter(g => !g.fav && g.state !== 'pre'
+    && now - (oddsAttempts.get(g.id) || 0) > ODDS_RETRY_MS);
+  if (!missing.length) return;
+  for (const g of missing) oddsAttempts.set(g.id, now);
+  let found = false;
+  const CHUNK = 6;
+  for (let i = 0; i < missing.length; i += CHUNK) {
+    await Promise.allSettled(missing.slice(i, i + CHUNK).map(async g => {
+      const L = LEAGUES[g.league];
+      const res = await fetch(ESPN.oddsUrl(L, g.id, g.compId), { cache: 'no-store' });
+      if (!res.ok) throw new Error(res.status);
+      const item = ESPN.pickOddsItem((await res.json()).items);
+      const fav = ESPN.parseOdds(L, item, g.home, g.away);
+      if (fav) { oddsCache[g.id] = fav; g.fav = fav; found = true; }
+    }));
+  }
+  if (found) { store.set('odds', oddsCache); render(); }
+}
+
+function schedule() {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(refresh, games.some(isLive) ? LIVE_POLL_MS : IDLE_POLL_MS);
+}
+function updateStamp() {
+  if (!lastFetched) return;
+  const secs = Math.round((Date.now() - lastFetched) / 1000);
+  els.updated.textContent = secs < 5 ? 'Updated just now' : `Updated ${secs}s ago`;
+}
+setInterval(updateStamp, 1000);
+
+/* ---------- rendering ---------- */
+const cardEls = new Map();
+let prevLiveOrder = new Map();
+let hasRendered = false;
+let suppressNextSlide = false;
+
+const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.7l-5.9 3.1 1.2-6.5L2.5 9.7l6.6-.9z"/></svg>';
+
+function fmtTipoff(d) {
+  const onBoardDay = localDateKey(d) === (selectedDate || servedDate || localDateKey());
+  return {
+    time: d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+    day: onBoardDay ? '' : d.toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' }),
+  };
+}
+
+function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+function periodLabel(g) {
+  const L = L_OF(g);
+  if (L.clock === 'up') return isBreak(g) ? 'HT' : `${soccerMinute(g)}'`;
+  if (L.clock === 'innings') {
+    const half = (g.bases || {}).topHalf === false ? 'Bot' : 'Top';
+    return `${half} ${ordinal(g.period || 1)}`;
+  }
+  if (isBreak(g)) return L.breakLabel || 'Half';
+  if (g.period > L.regPeriods) {
+    const n = g.period - L.regPeriods;
+    return n === 1 ? 'OT' : `${n}OT`;
+  }
+  if (isEndOfPeriod(g)) return `End ${L.periodNames[g.period - 1] || g.period}`;
+  return L.periodNames[g.period - 1] || `${g.period}`;
+}
+
+function statusHtml(g) {
+  const L = L_OF(g);
+  if (g.state === 'pre') {
+    const { time, day } = fmtTipoff(g.date);
+    const off = /DELAY|POSTPONE|CANCEL/.test(g.statusName)
+      ? `<span class="clock">${esc(g.statusDetail)}</span>` : '';
+    return `<span class="q">${esc(time)}</span>${day ? `<span class="day">${esc(day)}</span>` : ''}${off}`;
+  }
+  if (g.state === 'post') {
+    let extra = '';
+    if (L.clock === 'down' && g.period > L.regPeriods) {
+      const n = g.period - L.regPeriods;
+      extra = n === 1 ? '/OT' : `/${n}OT`;
+    } else if (L.clock === 'innings' && g.period > L.regPeriods) {
+      extra = `/${g.period}`;
+    }
+    return `<span class="q">Final${extra}</span>`;
+  }
+  if (isDelayed(g)) {
+    return `<span class="q">Delayed</span><span class="clock">${esc(g.statusDetail)}</span>`;
+  }
+  const label = periodLabel(g);
+  const showClock = L.clock === 'down' && !/Half|Int|End/.test(label)
+    && !(g.period > L.regPeriods && g.clock === 0);
+  return `<span class="q">${esc(label)}</span>${showClock ? `<span class="clock">${esc(g.displayClock)}</span>` : ''}`;
+}
+
+function teamHtml(t, g, opponent) {
+  const loser = g.state === 'post' && t.score < opponent.score;
+  const rank = t.curated
+    ? `<span class="rank">#${t.curated}</span>` : '<span class="rank"></span>';
+  return `<div class="team${loser ? ' loser' : ''}">
+    <img src="${esc(t.logo)}" alt="" loading="lazy">
+    ${rank}
+    <span class="name" title="${esc(t.full)}">${esc(t.name)}</span>
+    <span class="rec">${esc(t.record)}</span>
+    <span class="score">${t.score}</span>
+  </div>`;
+}
+
+// What the odds say, in whatever form that league actually has. Football and basketball get
+// the point spread; everywhere else the spread is a fixed puck/run/goal line and meaningless,
+// so the moneyline-implied favourite is shown as a percentage instead.
+function oddsText(g) {
+  const L = L_OF(g), f = g.fav;
+  if (!f) return L.pricing === 'none' ? '' : 'No line';
+  if (L.pricing === 'spread' && typeof f.points === 'number') {
+    if (!f.points) return 'PK';
+    const fav = f.favId === g.home.id ? g.home : g.away;
+    return `${fav.abbr} -${f.points}`;
+  }
+  if (f.prob) {
+    const pct = Math.round(Math.max(f.prob.home, f.prob.away) * 100);
+    const fav = f.prob.home >= f.prob.away ? g.home : g.away;
+    return `${fav.abbr} ${pct}%`;
+  }
+  return '';
+}
+
+function basesText(g) {
+  const b = g.bases;
+  if (!b || typeof b.outs !== 'number') return '';
+  const on = [b.onFirst && '1st', b.onSecond && '2nd', b.onThird && '3rd'].filter(Boolean);
+  const runners = on.length ? on.join('/') : 'Empty';
+  return `${runners} · ${b.outs} out${b.outs === 1 ? '' : 's'}`;
+}
+
+function cardHtml(g, fav, showLeague) {
+  const L = L_OF(g);
+  return `
+    <button class="star${fav ? ' on' : ''}" aria-label="${fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${fav}">${STAR_SVG}</button>
+    <div class="teams">
+      ${teamHtml(g.away, g, g.home)}
+      ${teamHtml(g.home, g, g.away)}
+    </div>
+    <div class="status">${statusHtml(g)}</div>
+    <div class="meta">
+      ${showLeague ? `<span class="league">${esc(L.short)}</span>` : ''}
+      ${oddsText(g) ? `<span class="odds">${esc(oddsText(g))}</span>` : ''}
+      ${isLive(g) ? `<span class="tier">${esc(tierLabel(g))}</span>` : ''}
+      ${isLive(g) && basesText(g) ? `<span class="bases">${esc(basesText(g))}</span>` : ''}
+      ${g.note ? `<span class="note">${esc(g.note)}</span>` : ''}
+      <span class="tv">${esc(g.tv || 'TV TBD')}</span>
+    </div>`;
+}
+
+function orderLive(live) {
+  // A starred game that is genuinely being played always sorts normally, so neither the
+  // new-game hold nor the clock-unstable freeze can push a favourite off the top. Only a
+  // delay, where play has actually stopped, moves one down.
+  const held = g => !isFavoriteGame(g);
+  const delayed = live.filter(isDelayed).sort((a, b) => a.date - b.date);
+  const fresh = live.filter(g => !isDelayed(g) && held(g) && isNewGame(g)).sort((a, b) => a.date - b.date);
+  const frozen = live.filter(g => !isDelayed(g) && held(g) && !isNewGame(g)
+    && isClockUnstable(g) && prevLiveOrder.has(g.id));
+  const rest = live.filter(g => !delayed.includes(g) && !fresh.includes(g) && !frozen.includes(g))
+    .sort(compareGames);
+  for (const g of frozen.sort((a, b) => prevLiveOrder.get(a.id) - prevLiveOrder.get(b.id))) {
+    rest.splice(Math.min(prevLiveOrder.get(g.id), rest.length), 0, g);
+  }
+  return rest.concat(fresh, delayed);
+}
+
+function render() {
+  for (const g of games) g.tier = isLive(g) ? tierOf(g) : 0;
+
+  const showLeague = activeLeagues().length > 1;
+  const visible = games.filter(g => {
+    if (favoritesView()) return isFavoriteGame(g);
+    return passesFilters(g);
+  });
+
+  const perBucket = { in: [], pre: [], post: [] };
+  for (const g of visible) (perBucket[g.state] || perBucket.pre).push(g);
+  perBucket.in = orderLive(perBucket.in);
+  perBucket.pre.sort(compareGames);
+  perBucket.post.sort(compareGames);
+  prevLiveOrder = new Map(perBucket.in.map((g, i) => [g.id, i]));
+
+  const animate = hasRendered && !suppressNextSlide && !document.hidden;
+  const before = new Map();
+  if (animate) for (const [id, entry] of cardEls) before.set(id, entry.el.getBoundingClientRect());
+  suppressNextSlide = false;
+
+  const seen = new Set();
+  for (const state of ['in', 'pre', 'post']) {
+    const list = els.lists[state];
+    for (const g of perBucket[state]) {
+      const fav = isFavoriteGame(g);
+      const html = cardHtml(g, fav, showLeague);
+      let entry = cardEls.get(g.id);
+      if (!entry) {
+        const el = document.createElement('article');
+        el.dataset.id = g.id;
+        entry = { el, html: '' };
+        cardEls.set(g.id, entry);
+      }
+      if (entry.html !== html) { entry.el.innerHTML = html; entry.html = html; }
+      const cls = [`card`, g.state === 'in' ? 'live' : g.state];
+      if (isDelayed(g)) cls.push('delayed');
+      else if (isNewGame(g)) cls.push('newgame');
+      if (entry.el.classList.contains('moving')) cls.push('moving');
+      entry.el.className = cls.join(' ');
+      list.appendChild(entry.el);   // appendChild moves an existing node, so this reorders too
+      seen.add(g.id);
+    }
+    els.groups[state].hidden = perBucket[state].length === 0;
+  }
+  for (const [id, entry] of cardEls) {
+    if (!seen.has(id)) { entry.el.remove(); cardEls.delete(id); }
+  }
+  for (const id of bandState.keys()) if (!seen.has(id)) bandState.delete(id);
+
+  els.empty.hidden = visible.length > 0;
+  els.empty.textContent = favoritesView()
+    ? 'No games today for your favorite teams.'
+    : 'No games match these filters.';
+  hasRendered = true;
+  renderHint();
+  if (animate) slideMovedCards(before);
+}
+
+// Cards that changed position glide to their new spot, so a reorder is something you can
+// watch rather than a jump cut.
+function slideMovedCards(before) {
+  for (const [id, entry] of cardEls) {
+    const was = before.get(id);
+    if (!was) continue;
+    const now = entry.el.getBoundingClientRect();
+    const dx = was.left - now.left, dy = was.top - now.top;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) continue;
+    const el = entry.el;
+    el.style.transition = 'none';
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    el.classList.add('moving');
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.style.transition = `transform ${REORDER_MS}ms cubic-bezier(.25, .8, .25, 1)`;
+      el.style.transform = '';
+    }));
+    clearTimeout(el._moveTimer);
+    el._moveTimer = setTimeout(() => {
+      el.style.transition = ''; el.style.transform = ''; el.classList.remove('moving');
+    }, REORDER_MS + 50);
+  }
+}
+
+function chipHtml(lg, key, label, on, extra = '') {
+  return `<button class="chip ${extra}${on ? ' on' : ''}" data-lg="${esc(lg)}" data-key="${esc(key)}">${esc(label)}</button>`;
+}
+
+function chipsFor(lg) {
+  const L = LEAGUES[lg];
+  const f = filtersFor(lg);
+  const all = f.has('all');
+  const out = [chipHtml(lg, 'fav', '★ Fav', all || f.has('fav'), 'fav')];
+  if (L.hasRankings) out.push(chipHtml(lg, 'top25', 'Top 25', all || f.has('top25')));
+  for (const g of groupsByLeague[lg] || []) {
+    out.push(chipHtml(lg, g.id, g.short, all || f.has(g.id)));
+  }
+  out.push(chipHtml(lg, 'all', 'All', all, 'all'));
+  return out.join('');
+}
+
+function renderFilters() {
+  const act = activeLeagues();
+  if (combine || favoritesView()) {
+    els.filters.innerHTML = '';
+    els.filters.hidden = true;
+    const leagues = favoritesView() ? [] : act.filter(hasGroups);
+    els.combinedFilters.hidden = favoritesView() || !leagues.length;
+    if (!els.combinedFilters.hidden) {
+      // Rebuilding the list throws away where the user had scrolled to, which is very
+      // noticeable with eleven leagues open — every chip tap would jump them back to the top.
+      const scroll = els.confGroups.scrollTop;
+      els.confGroups.innerHTML = leagues.map(lg =>
+        `<div class="conf-league"><h3>${esc(LEAGUES[lg].label)}</h3>
+           <div class="filters">${chipsFor(lg)}</div></div>`).join('');
+      els.confGroups.scrollTop = scroll;
+      const narrowed = leagues.filter(lg => !filtersFor(lg).has('all')).length;
+      els.confSummary.textContent = narrowed
+        ? `Conferences · ${narrowed} league${narrowed === 1 ? '' : 's'} filtered`
+        : 'Conferences · all';
+    }
+    return;
+  }
+  els.combinedFilters.hidden = true;
+  const lg = act[0];
+  const show = lg && (hasGroups(lg) || LEAGUES[lg].hasRankings);
+  els.filters.hidden = !show;
+  els.filters.innerHTML = show ? chipsFor(lg) : '';
+}
+
+function renderHint() {
+  const act = activeLeagues();
+  const live = games.filter(isLive).length;
+  if (favoritesView()) { els.hint.textContent = `Favorites · ${act.length} leagues`; return; }
+  if (combine) {
+    els.hint.textContent = `${act.length} leagues${live ? ` · ${live} live` : ''}`;
+    return;
+  }
+  els.hint.textContent = live ? `${live} live` : '';
+}
+
+function renderLeagueLabel() {
+  if (favoritesView()) { els.leagueLabel.textContent = '★ Favorites'; return; }
+  const act = activeLeagues();
+  if (combine) {
+    els.leagueLabel.textContent = act.length === LEAGUE_ORDER.filter(k => enabled.has(k)).length
+      ? 'All leagues' : act.map(k => LEAGUES[k].short).join(', ');
+    return;
+  }
+  els.leagueLabel.textContent = LEAGUES[act[0]] ? LEAGUES[act[0]].short : '—';
+}
+
+/* ---------- league dropdown ---------- */
+function renderLeagueMenu() {
+  const on = LEAGUE_ORDER.filter(k => enabled.has(k));
+  const rows = [];
+  rows.push(`<button class="combine" data-act="combine">
+      <span class="box${combine ? ' on' : ''}">${combine ? '✓' : ''}</span>
+      <span class="grow">Combine Selected Leagues<span class="sub">${combine
+        ? 'Pick as many as you like' : 'One league at a time'}</span></span>
+    </button>`);
+  if (!combine) {
+    rows.push(`<button data-league="favorites">
+        <span class="check">${single === 'favorites' ? '✓' : ''}</span>
+        <span class="grow">★ Favorites<span class="sub">Your teams, every league</span></span>
+      </button>`);
+  }
+  for (const k of on) {
+    const L = LEAGUES[k];
+    if (combine) {
+      const picked = multi.has(k);
+      rows.push(`<button data-league="${k}">
+          <span class="box${picked ? ' on' : ''}">${picked ? '✓' : ''}</span>
+          <span class="grow">${esc(L.label)}</span>
+        </button>`);
+    } else {
+      rows.push(`<button data-league="${k}">
+          <span class="check">${single === k ? '✓' : ''}</span>
+          <span class="grow">${esc(L.label)}</span>
+        </button>`);
+    }
+  }
+  if (on.length < LEAGUE_ORDER.length) {
+    rows.push(`<div class="title">${LEAGUE_ORDER.length - on.length} more in Settings</div>`);
+  }
+  els.leagueMenu.innerHTML = rows.join('');
+}
+
+function openLeagueMenu() {
+  renderLeagueMenu();
+  const top = document.querySelector('.top').getBoundingClientRect();
+  const r = els.leagueBtn.getBoundingClientRect();
+  els.leagueMenu.hidden = false;
+  els.leagueMenu.style.top = `${r.bottom - top.top + 6}px`;
+  els.leagueMenu.style.left = `${Math.max(0, r.left - top.left)}px`;
+  const overflow = els.leagueMenu.getBoundingClientRect().right - (top.right - 4);
+  if (overflow > 0) els.leagueMenu.style.left = `${Math.max(0, r.left - top.left - overflow)}px`;
+  els.leagueBtn.setAttribute('aria-expanded', 'true');
+}
+function closeLeagueMenu() {
+  els.leagueMenu.hidden = true;
+  els.leagueBtn.setAttribute('aria-expanded', 'false');
+}
+
+function onSelectionChanged() {
+  saveSelection();
+  renderLeagueLabel();
+  renderPickers();
+  renderFilters();
+  renderLegend();
+  games = [];
+  for (const [, entry] of cardEls) entry.el.remove();
+  cardEls.clear();
+  bandState.clear();
+  hasRendered = false;
+  els.updated.textContent = 'Loading…';
+  refresh();
+}
+
+els.leagueBtn.addEventListener('click', () => {
+  if (els.leagueMenu.hidden) openLeagueMenu(); else closeLeagueMenu();
+});
+els.leagueMenu.addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.act === 'combine') {
+    combine = !combine;
+    if (combine && !multi.size) {
+      // Turning it on with nothing picked: start from where the user already was.
+      if (single && single !== 'favorites') multi.add(single);
+      else for (const k of LEAGUE_ORDER) if (enabled.has(k)) multi.add(k);
+    }
+    renderLeagueMenu();
+    onSelectionChanged();
+    return;
+  }
+  const lg = btn.dataset.league;
+  if (!lg) return;
+  if (combine) {
+    if (multi.has(lg)) multi.delete(lg); else multi.add(lg);
+    if (!multi.size) multi.add(lg);        // never an empty board
+    renderLeagueMenu();
+  } else {
+    single = lg;
+    closeLeagueMenu();
+  }
+  onSelectionChanged();
+});
+document.addEventListener('pointerdown', e => {
+  if (!els.leagueMenu.hidden && !e.target.closest('#league-menu') && !e.target.closest('#league-btn')) {
+    closeLeagueMenu();
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeLeagueMenu(); if (!els.panel.hidden) closePanel(); }
+});
+
+/* ---------- filter chips ---------- */
+function onChipClick(e) {
+  const chip = e.target.closest('.chip');
+  if (!chip) return;
+  const { lg, key } = chip.dataset;
+  if (key === 'all') resetFilters(lg); else toggleFilter(lg, key);
+}
+els.filters.addEventListener('click', onChipClick);
+els.confGroups.addEventListener('click', onChipClick);
+els.confExpander.addEventListener('click', () => {
+  const open = els.confGroups.hidden;
+  els.confGroups.hidden = !open;
+  els.confExpander.setAttribute('aria-expanded', String(open));
+});
+
+/* ---------- settings panel ---------- */
+let panelView = 'home';
+let panelLeague = null;
+let panelGroup = null;
+let panelQuery = '';
+let panelTeams = [];
+
+function openPanel() {
+  showPanelView('home');
+  els.panel.hidden = false;
+  document.body.classList.add('panel-open');
+}
+function closePanel() {
+  els.panel.hidden = true;
+  document.body.classList.remove('panel-open');
+}
+
+const PANEL_TITLES = {
+  home: 'Settings', leagues: 'Leagues', favlist: 'Favorite Teams',
+  favleagues: 'Add a Favorite Team', favgroups: 'Pick a Conference', favteams: 'Pick a Team',
+};
+function showPanelView(view, arg) {
+  panelView = view;
+  if (view === 'favgroups') panelLeague = arg || panelLeague;
+  if (view === 'favteams') panelGroup = arg || panelGroup;
+  els.panelBack.hidden = view === 'home';
+  els.panelTitle.textContent = view === 'favgroups' ? LEAGUES[panelLeague].short
+    : view === 'favteams' ? (panelGroup ? panelGroup.short : 'Teams')
+    : PANEL_TITLES[view];
+  els.panelFoot.innerHTML = view === 'favlist'
+    ? '<button class="btn-primary" data-act="addteam">Add a Favorite Team</button>' : '';
+  els.panelBody.scrollTop = 0;
+  if (view === 'home') renderPanelHome();
+  else if (view === 'leagues') renderPanelLeagues();
+  else if (view === 'favlist') renderFavList();
+  else if (view === 'favleagues') renderFavLeagues();
+  else if (view === 'favgroups') renderFavGroups();
+  else renderFavTeams();
+}
+function panelBack() {
+  if (panelView === 'favteams') showPanelView('favgroups');
+  else if (panelView === 'favgroups') showPanelView('favleagues');
+  else if (panelView === 'favleagues') showPanelView('favlist');
+  else showPanelView('home');
+}
+
+function renderPanelHome() {
+  const onCount = LEAGUE_ORDER.filter(k => enabled.has(k)).length;
+  const teamCount = LEAGUE_ORDER.reduce((n, k) => n + (favTeams[k] || []).length, 0);
+  els.panelBody.innerHTML = `<div class="cat-list">
+      <button class="cat-btn" data-view="leagues">
+        <span>Leagues<span class="sub">Which leagues appear in the app</span></span>
+        <span><span class="count">${onCount} on</span><span class="chev">›</span></span>
+      </button>
+      <button class="cat-btn" data-view="favlist">
+        <span>Favorite Teams<span class="sub">Their games are starred automatically</span></span>
+        <span><span class="count">${teamCount ? `${teamCount} ★` : ''}</span><span class="chev">›</span></span>
+      </button>
+    </div>
+    <p class="panel-note" style="margin-top:16px">Scores and odds from ESPN. Build ${APP_VERSION}.</p>`;
+}
+
+function renderPanelLeagues() {
+  const month = new Date().getMonth() + 1;
+  els.panelBody.innerHTML = `<p class="panel-note">Unchecked leagues disappear from the app entirely, including from the league dropdown.</p>
+    <ul class="toggle-list">${LEAGUE_ORDER.map(k => {
+      const L = LEAGUES[k];
+      const on = enabled.has(k);
+      return `<li data-league="${k}">
+        <span class="box${on ? ' on' : ''}">${on ? '✓' : ''}</span>
+        <span class="grow"><span class="t-name">${esc(L.label)}</span>
+          <span class="t-sub">${esc(L.short)}${inSeason(k, month) ? ' · in season' : ' · out of season'}</span></span>
+      </li>`;
+    }).join('')}</ul>`;
+}
+
+function renderFavList() {
+  const rows = [];
+  for (const lg of LEAGUE_ORDER) {
+    const list = [...(favTeams[lg] || [])].sort((a, b) => a.name.localeCompare(b.name));
+    if (!list.length) continue;
+    rows.push(`<h3>${esc(LEAGUES[lg].label)}</h3>` + list.map(t => teamRow(lg, t, true)).join(''));
+  }
+  els.panelBody.innerHTML = rows.length
+    ? `<p class="panel-note">Their games are starred automatically and jump to the top while live.</p>
+       <ul class="team-list">${rows.join('')}</ul>`
+    : `<p class="panel-empty">No favorite teams yet.<br>Games your favorite teams play are starred automatically and jump to the top while live.</p>`;
+}
+
+function teamRow(lg, t, starred) {
+  return `<li data-team="${esc(t.id)}" data-lg="${esc(lg)}">
+    <img src="${esc(t.logo)}" alt="" loading="lazy">
+    <div class="grow"><span class="t-name">${esc(t.full || t.name)}</span><span class="t-conf">${esc(t.conf || '')}</span></div>
+    <button class="star inline${starred ? ' on' : ''}" aria-pressed="${starred}" aria-label="${starred ? 'Remove favorite' : 'Add favorite'}">${STAR_SVG}</button>
+  </li>`;
+}
+
+function renderFavLeagues() {
+  els.panelBody.innerHTML = `<div class="cat-list">${LEAGUE_ORDER.filter(k => enabled.has(k)).map(k => {
+    const n = (favTeams[k] || []).length;
+    return `<button class="cat-btn" data-favleague="${k}">
+      <span>${esc(LEAGUES[k].label)}</span>
+      <span>${n ? `<span class="count">${n} ★</span>` : ''}<span class="chev">›</span></span>
+    </button>`;
+  }).join('')}</div>`;
+}
+
+async function renderFavGroups() {
+  const lg = panelLeague;
+  els.panelBody.innerHTML = '<p class="panel-empty">Loading teams…</p>';
+  await loadGroups(lg);
+  if (panelView !== 'favgroups' || panelLeague !== lg) return;
+  const groups = groupsByLeague[lg] || [];
+  if (!groups.length) {
+    els.panelBody.innerHTML = `<p class="panel-empty">Could not load teams for this league.
+      <br><button class="btn-primary" style="max-width:200px;margin-top:14px" data-act="retry-groups">Try again</button></p>`;
+    return;
+  }
+  const ids = favTeamIds(lg);
+  els.panelBody.innerHTML = `<div class="cat-list">${groups.map(g => {
+    const n = g.teams.filter(t => ids.has(t.id)).length;
+    return `<button class="cat-btn" data-favgroup="${esc(g.id)}">
+      <span>${esc(g.name)}<span class="sub">${g.teams.length} teams</span></span>
+      <span>${n ? `<span class="count">${n} ★</span>` : ''}<span class="chev">›</span></span>
+    </button>`;
+  }).join('')}</div>`;
+}
+
+// The standings tree already carried every team's name, abbreviation and logo, so the picker
+// needs no second request.
+function teamsInGroup(lg, groupId) {
+  const group = (groupsByLeague[lg] || []).find(g => g.id === groupId);
+  return group ? [...group.teams].sort((a, b) => a.name.localeCompare(b.name)) : [];
+}
+
+async function renderFavTeams() {
+  const lg = panelLeague, group = panelGroup;
+  els.panelBody.innerHTML = `<input class="search" id="team-search" type="search" placeholder="Search teams" value="${esc(panelQuery)}" autocomplete="off">
+    <p class="panel-empty">Loading teams…</p>`;
+  let teams;
+  try {
+    await loadGroups(lg);
+    teams = teamsInGroup(lg, group.id);
+    if (!teams.length) throw new Error('no teams in this group');
+  } catch (err) {
+    // These are flaky public endpoints and a dropped request is common, so never leave the
+    // user at a dead end — offer the retry rather than making them back out and come in again.
+    els.panelBody.querySelector('.panel-empty').innerHTML =
+      `Could not load teams: ${esc(err.message)}<br><button class="btn-primary" style="max-width:200px;margin-top:14px" data-act="retry-teams">Try again</button>`;
+    return;
+  }
+  if (panelView !== 'favteams' || panelGroup !== group) return;
+  panelTeams = teams;
+  const ids = favTeamIds(lg);
+  const q = panelQuery.trim().toLowerCase();
+  const shown = q ? teams.filter(t => `${t.full} ${t.abbr}`.toLowerCase().includes(q)) : teams;
+  const slot = els.panelBody.querySelector('.panel-empty');
+  slot.outerHTML = shown.length
+    ? `<ul class="team-list">${shown.map(t => teamRow(lg, t, ids.has(t.id))).join('')}</ul>`
+    : '<p class="panel-empty">No teams match.</p>';
+  const search = byId('team-search');
+  search.addEventListener('input', () => { panelQuery = search.value; renderFavTeams(); });
+  if (q) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
+}
+
+function toggleFavTeam(lg, id) {
+  const list = favTeams[lg] || [];
+  if (list.some(t => t.id === id)) {
+    favTeams[lg] = list.filter(t => t.id !== id);
+  } else {
+    const t = panelTeams.find(x => x.id === id) || list.find(x => x.id === id);
+    if (!t) return;
+    favTeams[lg] = [...list, { id: t.id, name: t.name, full: t.full, abbr: t.abbr, logo: t.logo, conf: t.conf || '' }];
+  }
+  lset(lg, 'favteams', favTeams[lg]);
+  render();
+}
+
+els.settingsBtn.addEventListener('click', openPanel);
+els.panelClose.addEventListener('click', closePanel);
+els.panelBack.addEventListener('click', panelBack);
+els.panel.addEventListener('click', e => {
+  const viewBtn = e.target.closest('[data-view]');
+  if (viewBtn) { showPanelView(viewBtn.dataset.view); return; }
+  if (e.target.closest('[data-act="addteam"]')) { panelQuery = ''; showPanelView('favleagues'); return; }
+  if (e.target.closest('[data-act="retry-teams"]')) { renderFavTeams(); return; }
+  if (e.target.closest('[data-act="retry-groups"]')) { delete groupsByLeague[panelLeague]; renderFavGroups(); return; }
+  const favLeague = e.target.closest('[data-favleague]');
+  if (favLeague) { panelQuery = ''; showPanelView('favgroups', favLeague.dataset.favleague); return; }
+  const favGroup = e.target.closest('[data-favgroup]');
+  if (favGroup) {
+    const g = (groupsByLeague[panelLeague] || []).find(x => x.id === favGroup.dataset.favgroup);
+    panelQuery = '';
+    showPanelView('favteams', g);
+    return;
+  }
+  const leagueRow = e.target.closest('.toggle-list li[data-league]');
+  if (leagueRow) {
+    const k = leagueRow.dataset.league;
+    if (enabled.has(k)) enabled.delete(k); else enabled.add(k);
+    if (!enabled.size) enabled.add(k);                       // never zero leagues
+    if (!enabled.has(single) && single !== 'favorites') single = [...enabled][0];
+    for (const m of [...multi]) if (!enabled.has(m)) multi.delete(m);
+    renderPanelLeagues();
+    onSelectionChanged();
+    return;
+  }
+  const star = e.target.closest('.star.inline');
+  if (star) {
+    const li = star.closest('li');
+    toggleFavTeam(li.dataset.lg, li.dataset.team);
+    if (panelView === 'favlist') renderFavList();
+    else {
+      const on = favTeamIds(li.dataset.lg).has(li.dataset.team);
+      star.classList.toggle('on', on);
+      star.setAttribute('aria-pressed', String(on));
+    }
+  }
+});
+
+/* ---------- legend ----------
+ * Built from the registry itself, so the plain-English description of a tier can never drift
+ * away from what the code does. Worth more with eleven leagues, not less.
+ */
+function renderLegend() {
+  const act = activeLeagues();
+  const rows = act.map(lg => {
+    const L = LEAGUES[lg], t = L.tier;
+    let rule;
+    if (t.rule === 'reach') {
+      rule = `the margin against what is still in reach — within one reach, twice that, then beyond.
+              Reach runs from ${L.reach.floor.toFixed(0)} points up to ${L.reach.cap.toFixed(0)}, tapering
+              to about ${L.reach.perMin.toFixed(1)} per minute left at the end`;
+    } else if (t.rule === 'tie') {
+      rule = `Tier 1 is a level game, Tier 2 a one-${L.unitName} lead, and so on`;
+    } else {
+      rule = `Tier 1 is within ${t.unit} (one ${L.unitName}), Tier 2 is ${t.unit + 1}–${t.unit * 2}, and so on`;
+    }
+    const gap = t.bottomSlot > t.bands
+      ? ` Its deepest tier sits at ${t.bottomSlot} rather than ${t.bands}, so a blowout drops as far here as in a six-tier sport.`
+      : '';
+    return `<span><b>${esc(L.short)}</b> — ${rule}.${gap}</span>`;
+  });
+  byId('legend').innerHTML =
+    `<h3>How the board is sorted</h3>
+     <span>Live games first, tightest tier at the top. Inside a tier, the game with the least
+       <b>real</b> time left comes first — two minutes of football is about ten real minutes,
+       two of basketball about six, so game-clock time cannot order a board that mixes sports.</span>
+     <span>Starred games always sort first. Games that have just started are held at the bottom
+       of Live for a few minutes, because ESPN flags them in progress before they begin.</span>
+     <h3>Tiers by league</h3>${rows.join('')}
+     <p class="fine">Every league is on the same tier scale, with no weighting for how big the
+       league is — the most interesting game wins whatever sport it is in. Scores and odds from
+       ESPN. Build ${APP_VERSION}.</p>`;
+}
+
+/* ---------- demo mode (?demo) ----------
+ * Fakes a mid-evening slate so the ordering can be seen on a day with no games. Real teams,
+ * only states change. Build this early: almost all UI testing goes through it.
+ */
+function applyDemo(list) {
+  const out = list.map(g => ({ ...g, home: { ...g.home }, away: { ...g.away } }));
+  const byLeague = {};
+  for (const g of out) (byLeague[g.league] = byLeague[g.league] || []).push(g);
+
+  for (const [lg, all] of Object.entries(byLeague)) {
+    const L = LEAGUES[lg];
+    const pre = all.filter(g => g.state === 'pre');
+    // Margins chosen to land in a spread of tiers for whatever scheme this league uses.
+    const unit = L.tier.rule === 'reach' ? 3 : (L.tier.unit || 1);
+    const margins = [0, unit, unit * 2, unit * 4, 1, unit * 3, 0, unit];
+    pre.slice(0, 8).forEach((g, i) => {
+      const m = margins[i % margins.length];
+      const base = L.demoBase || 10;
+      g.state = 'in';
+      g.statusName = 'STATUS_IN_PROGRESS';
+      g.statusDetail = '';
+      if (L.clock === 'down') {
+        g.period = i % 2 ? L.regPeriods : Math.max(1, L.regPeriods - 1);
+        g.clock = [95, 38, 540, 300, 620, 15, 420, 180][i % 8];
+        g.displayClock = `${Math.floor(g.clock / 60)}:${String(g.clock % 60).padStart(2, '0')}`;
+      } else if (L.clock === 'up') {
+        g.period = 2;
+        g.displayClock = `${[88, 76, 62, 55, 90, 70, 81, 67][i % 8]}'`;
+      } else {
+        g.period = [9, 8, 7, 6, 9, 5, 8, 7][i % 8];
+        g.bases = { outs: i % 3, onFirst: i % 2 === 0, onSecond: i % 3 === 0, onThird: false, topHalf: i % 2 === 0 };
+      }
+      g.home.score = base + m;
+      g.away.score = base;
+      if (i === 4) { g.statusName = 'STATUS_DELAYED'; }
+      if (i === 6 && L.clock === 'down') { g.period = 1; g.clock = L.periodSeconds - 30;
+        g.displayClock = `${Math.floor(g.clock / 60)}:${String(g.clock % 60).padStart(2, '0')}`; }
+    });
+    pre.slice(8, 12).forEach((g, i) => {
+      g.state = 'post';
+      g.statusName = 'STATUS_FINAL';
+      g.period = L.regPeriods;
+      const base = L.demoBase || 10;
+      g.home.score = base + (i % 2 ? 0 : unit * 2);
+      g.away.score = base + (i % 2 ? unit : 0);
+    });
+    // Give unpriced games a stable fake line so the odds line is exercised on any date.
+    for (const g of all) {
+      if (g.fav || L.pricing === 'none') continue;
+      const n = Number(String(g.id).slice(-3)) || 0;
+      g.fav = L.pricing === 'spread'
+        ? { favId: n % 2 ? g.home.id : g.away.id, points: 1.5 + (n % 13), prob: null, details: 'demo' }
+        : { favId: n % 2 ? g.home.id : g.away.id, points: null, details: 'demo',
+            prob: { home: 0.4 + (n % 20) / 100, away: 0.6 - (n % 20) / 100, draw: 0 } };
+    }
+  }
+  return out;
+}
+
+if (DEMO_SHUFFLE) {
+  setInterval(() => {
+    const live = games.filter(g => isLive(g) && !isNewGame(g));
+    if (live.length < 2) return;
+    const g = live[Math.floor(Math.random() * live.length)];
+    const L = L_OF(g);
+    const team = Math.random() < 0.5 ? g.home : g.away;
+    team.score += L.clock === 'down' ? (L.tier.rule === 'reach' ? 2 : 7) : 1;
+    if (L.clock === 'down' && g.clock > 120) {
+      g.clock -= 90;
+      g.displayClock = `${Math.floor(g.clock / 60)}:${String(g.clock % 60).padStart(2, '0')}`;
+    }
+    render();
+  }, 6000);
+}
+
+/* ---------- pull to refresh ----------
+ * The home-screen app has no browser chrome, so a downward drag from the very top opens a
+ * strip UNDER the header (title, pickers and chips stay put) showing an arrow; past the
+ * threshold it flips, and letting go refreshes.
+ */
+{
+  const el = byId('ptr'), icon = el.querySelector('.ptr-icon');
+  const THRESHOLD = 60, MAX = 100;
+  let startY = null, pulling = false, dist = 0;
+  const reset = () => {
+    el.classList.add('settle'); el.classList.remove('show', 'armed', 'loading');
+    el.style.height = ''; icon.textContent = '↓'; dist = 0;
+    setTimeout(() => el.classList.remove('settle'), 300);
+  };
+  document.addEventListener('touchstart', e => {
+    pulling = window.scrollY <= 0 && e.touches.length === 1 && els.panel.hidden
+      && !el.classList.contains('loading');
+    startY = pulling ? e.touches[0].clientY : null; dist = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!pulling) return;
+    const dy = e.touches[0].clientY - startY;
+    if (dy <= 0 || window.scrollY > 0) {
+      dist = 0; el.classList.remove('show', 'armed'); el.style.height = ''; return;
+    }
+    dist = Math.min(dy * 0.55, MAX);
+    el.classList.add('show');
+    el.classList.toggle('armed', dist >= THRESHOLD);
+    el.style.height = `${dist}px`;
+  }, { passive: true });
+  const release = () => {
+    if (!pulling) return;
+    pulling = false;
+    if (dist < THRESHOLD) { reset(); return; }
+    el.classList.remove('armed'); el.classList.add('loading'); icon.textContent = '↻';
+    el.classList.add('settle'); el.style.height = '52px';
+    Promise.resolve(refresh()).finally(() => setTimeout(reset, 350));
+  };
+  document.addEventListener('touchend', release);
+  document.addEventListener('touchcancel', release);
+}
+
+/* ---------- wiring ---------- */
+els.refreshBtn.addEventListener('click', refresh);
+byId('board').addEventListener('click', e => {
+  const star = e.target.closest('.star');
+  if (star) toggleFavorite(star.closest('.card').dataset.id);
+});
+function goToDate(key) {
+  if (!key) return;
+  selectedDate = key === localDateKey() ? null : key;
+  const url = new URL(location.href);
+  if (selectedDate) url.searchParams.set('date', selectedDate); else url.searchParams.delete('date');
+  history.replaceState(null, '', url);
+  onSelectionChanged();
+}
+els.dateSelect.addEventListener('change', () => goToDate(els.dateSelect.value));
+els.datePrev.addEventListener('click', () => goToDate(shiftDate(selectedDate || localDateKey(), -1)));
+els.dateNext.addEventListener('click', () => goToDate(shiftDate(selectedDate || localDateKey(), 1)));
+els.weekSelect.addEventListener('change', () => {
+  const [st, wk] = els.weekSelect.value.split(':').map(Number);
+  weekSel[activeLeagues()[0]] = { seasontype: st, week: wk };
+  onSelectionChanged();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { suppressNextSlide = true; refresh(); }
+});
+
+renderLeagueLabel();
+renderPickers();
+renderFilters();
+renderLegend();
+{ // drop the cache-busting ?v= once the matching build is running
+  const url = new URL(location.href);
+  if (url.searchParams.get('v') === APP_VERSION) {
+    url.searchParams.delete('v');
+    history.replaceState(null, '', url);
+  }
+}
+refresh();

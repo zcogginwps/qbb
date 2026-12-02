@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0b0d12"/>
+  <!-- the quad box: four panes, the top-left one lit because that is where the best game goes -->
+  <g fill="none" stroke="#2a3142" stroke-width="16">
+    <rect x="56" y="56" width="180" height="180" rx="16"/>
+    <rect x="276" y="56" width="180" height="180" rx="16"/>
+    <rect x="56" y="276" width="180" height="180" rx="16"/>
+    <rect x="276" y="276" width="180" height="180" rx="16"/>
+  </g>
+  <rect x="56" y="56" width="180" height="180" rx="16" fill="#ffd166"/>
+  <path d="M146 96l18 37 41 6-30 29 7 41-36-19-36 19 7-41-30-29 41-6z" fill="#0b0d12"/>
+</svg>

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="QBB">
+  <title>Quad Box Buddy</title>
+  <link rel="manifest" href="manifest.json?v=1">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header class="top">
+    <div class="bar">
+      <h1>QBB<span id="demo-badge" class="demo-badge" hidden>DEMO</span></h1>
+
+      <!-- Date picker (day-based leagues) and week picker (football) occupy the same slot;
+           app.js shows whichever the selected league uses. A combined board is always a
+           date, because the leagues on it do not share a calendar. -->
+      <span class="picker" id="picker-day">
+        <button id="date-prev" class="step" aria-label="Previous day">‹</button>
+        <select id="date-select" aria-label="Date"><option>Loading…</option></select>
+        <button id="date-next" class="step" aria-label="Next day">›</button>
+      </span>
+      <span class="picker" id="picker-week" hidden>
+        <select id="week-select" aria-label="Week"><option>Loading…</option></select>
+      </span>
+
+      <button id="league-btn" class="menu-btn" aria-haspopup="true" aria-expanded="false">
+        <span id="league-btn-label">Loading…</span><span class="caret">▾</span>
+      </button>
+      <button id="settings-btn" class="icon-btn" aria-haspopup="dialog" aria-label="Settings" title="Settings">⚙</button>
+    </div>
+
+    <!-- Single-league conference/division chips. -->
+    <div class="filters" id="filters" role="group" aria-label="Conference filters"></div>
+
+    <!-- Combined mode: collapsed by default. Expanded it is ONE scrollable list with a
+         heading per league and that league's conferences underneath, so it is obvious a
+         conference only affects the league it sits under. Filters are independent per
+         league: SEC basketball only, but all of college football. -->
+    <div class="combined-filters" id="combined-filters" hidden>
+      <button class="expander" id="conf-expander" aria-expanded="false" aria-controls="conf-groups">
+        <span id="conf-summary">Conferences</span><span class="chev">›</span>
+      </button>
+      <div class="conf-groups" id="conf-groups" hidden></div>
+    </div>
+
+    <div class="toolbar">
+      <span class="hint" id="hint"></span>
+      <span class="refresh">
+        <span id="updated">Loading…</span>
+        <button id="refresh-btn" title="Refresh now" aria-label="Refresh now">↻</button>
+      </span>
+    </div>
+
+    <!-- League dropdown: the Combine checkbox lives at the top, and checking it turns the
+         single-select list into a multi-select one. -->
+    <div id="league-menu" class="popover" role="menu" hidden></div>
+  </header>
+
+  <div id="ptr" class="ptr" aria-hidden="true"><span class="ptr-icon">↓</span></div>
+
+  <main id="board">
+    <section class="group" id="group-live" hidden>
+      <h2><span class="dot live"></span>Live</h2>
+      <div class="list" id="list-live"></div>
+    </section>
+    <section class="group" id="group-pre" hidden>
+      <h2>Upcoming</h2>
+      <div class="list" id="list-pre"></div>
+    </section>
+    <section class="group" id="group-post" hidden>
+      <h2>Final</h2>
+      <div class="list" id="list-post"></div>
+    </section>
+    <p class="empty" id="empty" hidden>No games match these filters.</p>
+    <p class="error" id="error" hidden></p>
+  </main>
+
+  <footer class="legend" id="legend"></footer>
+
+  <!-- Settings holds the league checkboxes and Favorite Teams, which both used to live in
+       the header. -->
+  <div id="panel" class="panel" role="dialog" aria-modal="true" aria-labelledby="panel-title" hidden>
+    <div class="panel-head">
+      <button id="panel-back" class="panel-nav" hidden>‹ Back</button>
+      <h2 id="panel-title">Settings</h2>
+      <button id="panel-close" class="panel-nav">Done</button>
+    </div>
+    <div class="panel-body" id="panel-body"></div>
+    <div class="panel-foot" id="panel-foot"></div>
+  </div>
+
+  <script src="leagues.js?v=1"></script>
+  <script src="espn.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,90 @@
+# Quad Box Buddy (QBB)
+
+Every televised league on one board, re-sorted by how worth watching each game is right now.
+The name comes from the YouTube TV quad box: the app's whole job is to tell you what to turn on.
+
+Static HTML + CSS + vanilla JS. No framework, no build step, no server. Phones talk to ESPN's
+public endpoints directly, so hosting is free.
+
+## Run it
+
+```sh
+python3 scripts/serve.py 8765
+```
+
+Then open http://localhost:8765. Use `python3 -m http.server` at your peril — it crashes in the
+Claude Code sandbox and it caches, which means debugging a stale file.
+
+- `?demo` fakes a mid-evening slate across every selected league, so the ordering can be seen on
+  a day with no games.
+- `?demo=shuffle` also nudges scores every few seconds, to watch cards trade places.
+- `?date=YYYYMMDD` opens a particular day.
+
+## Layout
+
+| File | What is in it |
+|---|---|
+| `leagues.js` | **The league registry — the only file that names a league.** Tier scheme, clock shape, filters, reach constants. |
+| `espn.js` | **The ESPN data layer — the only file that knows an ESPN url or field name.** |
+| `app.js` | State, game maths, tiers, ordering, rendering, settings, demo mode. |
+| `index.html` / `style.css` | Shell and dark theme. |
+| `scripts/bump.sh` | Stamps a build number into `app.js`, `index.html` and `version.json`. |
+| `scripts/serve.py` | Local dev server that sends `no-store`. |
+
+Those first two files are a deliberate seam. ESPN's endpoints are undocumented and have already
+changed shape twice (odds stripped at kickoff; rankings cut to the current week), and a licensed
+feed has to be droppable in without touching the rules. If you are about to type
+`competitions[0]` outside `espn.js`, don't.
+
+## What it does
+
+**Eleven leagues**: NFL, college football, NBA, men's and women's college basketball, WNBA, NHL,
+MLB, MLS, the Premier League and the Champions League. Settings controls which ones exist in the
+app at all; the league dropdown picks between the ones you kept, with a **Combine Selected
+Leagues** checkbox that turns it into a multi-select and renders one shared board.
+
+**Tiers.** A tier is how many scoring units separate the teams — football 8 points (one
+possession), baseball and softball 2 runs, hockey and soccer 1 goal with a tie as its own Tier 1.
+Basketball is the deliberate exception and keeps its calibrated reach curve, the margin divided by
+what is still in reach, so its tier moves with the clock as well as the score. Sports with fewer
+steps push their deepest one down the shared 1–6 scale, so a blowout drops about as far whatever
+the sport.
+
+**Ordering.** Starred games, then tier, then **estimated real minutes remaining**, then margin.
+That third key matters: two minutes of NFL clock is about ten real minutes, two of NBA about six,
+two of soccer about two, so game-clock time cannot order a board that mixes sports.
+
+There is **no per-league prominence weight**, by decision. A band-1 Tuesday G League game outranks
+a band-2 Monday night NFL game, deliberately — the claim is "the most interesting game on, whatever
+sport it is", not a popularity ranking.
+
+**Filters** are per league and independent. In combined mode they collapse into one scrollable
+list with a heading per league and that league's conferences underneath, so narrowing college
+basketball to the SEC leaves college football showing everything.
+
+## Not in v1, on purpose
+
+- **The alert and watch colour layer.** Upset alert, close game, comeback, blowout. Those need
+  per-sport calibration, and soccer and hockey have an unsolved problem: under equal footing they
+  flood Tier 1 (measured 55–69% and 42.6% against 17–27% for every continuous-margin sport),
+  because one goal is the smallest non-zero margin there is. The fix is a within-tier
+  discriminator — start with the moneyline-implied probability, which is verified present on every
+  league's odds payload.
+- **Reach constants for the NBA, NCAAW, WNBA and G League.** The ones in `leagues.js` are derived
+  from measured margin volatility, not calibrated. NCAAM's are the real thing.
+- **Golf, tennis, the Olympics** and the rest of the catalog. ESPN serves no Olympics data at all.
+- **Real-time-to-game-time ratios.** `broadcastMinutes` is measured only for college basketball
+  (122 real minutes for 40 of play); the rest are estimates, and the combined sort leans on them.
+
+## Deploy
+
+`scripts/bump.sh <N>` **before every deploy**, then push. GitHub Pages serves
+`cache-control: max-age=600` and an iOS home-screen app caches harder; the app polls
+`version.json` and, when the number changes, navigates to `?v=<build>` rather than calling
+`location.reload()`, which the home-screen app answers from its cached `index.html`.
+
+## Background
+
+Design notes, the verified league catalog, measured margin distributions for about twenty leagues
+and the tier matrix live in the sibling `upset-alert/notes/` folder:
+`QBB-BUILD-HANDOFF.md`, `QBB-multisport-design.md`, `QBB-tiers.xlsx`.
