@@ -43,6 +43,12 @@ MLB, MLS, the Premier League and the Champions League. Settings controls which o
 app at all; the league dropdown picks between the ones you kept, with a **Combine Selected
 Leagues** checkbox that turns it into a multi-select and renders one shared board.
 
+**Favorites is selectable in combined mode**, alongside whole leagues. Checking it adds your
+favourite teams' games from every enabled league on top of whatever leagues you picked — so
+"my NBA teams, but not the rest of the NBA, alongside all of the NHL" is two checkboxes. A
+favourite always shows even if that league's own conference chips would have filtered it out,
+and only leagues you actually have a favourite in get fetched for it.
+
 **Tiers.** A tier is how many scoring units separate the teams — football 8 points (one
 possession), baseball and softball 2 runs, hockey and soccer 1 goal with a tie as its own Tier 1.
 Basketball is the deliberate exception and keeps its calibrated reach curve, the margin divided by

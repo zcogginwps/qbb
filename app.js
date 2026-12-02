@@ -41,24 +41,55 @@ let enabled = new Set(store.get('enabled', LEAGUE_ORDER).filter(k => LEAGUES[k])
 if (!enabled.size) enabled = new Set(LEAGUE_ORDER);
 let combine = store.get('combine', false);
 let single = store.get('single', null);
-let multi = new Set(store.get('multi', []).filter(k => LEAGUES[k]));
+// `multi` holds league keys, and may also hold the pseudo-entry FAVES: checking that in
+// combined mode adds your favourite teams' games from EVERY enabled league on top of whatever
+// whole leagues you picked. That is how you get "my NBA teams, but not the rest of the NBA,
+// alongside all of the NHL".
+const FAVES = 'favorites';
+let multi = new Set(store.get('multi', []).filter(k => LEAGUES[k] || k === FAVES));
 
 // First open with nothing stored: prefer a league that is actually playing today.
-if (!single || (single !== 'favorites' && !LEAGUES[single])) {
+if (!single || (single !== FAVES && !LEAGUES[single])) {
   const month = new Date().getMonth() + 1;
   single = LEAGUE_ORDER.find(k => enabled.has(k) && inSeason(k, month)) || LEAGUE_ORDER[0];
 }
-if (!enabled.has(single) && single !== 'favorites') single = [...enabled][0];
+if (!enabled.has(single) && single !== FAVES) single = [...enabled][0];
 
-const favoritesView = () => !combine && single === 'favorites';
+const favoritesView = () => !combine && single === FAVES;
+const enabledLeagues = () => LEAGUE_ORDER.filter(k => enabled.has(k));
+// Whole leagues on the board. Not the same as what gets fetched: a league can be fetched
+// only to pull your favourites out of it.
+const pickedLeagues = () => enabledLeagues().filter(k => multi.has(k));
+const favesOn = () => (combine && multi.has(FAVES)) || favoritesView();
+// Only leagues you actually have a favourite in are worth fetching for favourites, which
+// keeps "Favorites + NHL" at two or three requests rather than all eleven.
+const leaguesWithFaves = () =>
+  enabledLeagues().filter(k => (favTeams[k] || []).length || favGames[k].size);
+
+// What to request. May legitimately be empty — favourites with nothing favourited yet.
 function activeLeagues() {
-  const on = LEAGUE_ORDER.filter(k => enabled.has(k));
+  const on = enabledLeagues();
   if (combine) {
-    const picked = on.filter(k => multi.has(k));
-    return picked.length ? picked : on;
+    if (!multi.size) return on;
+    const set = new Set(pickedLeagues());
+    if (multi.has(FAVES)) for (const k of leaguesWithFaves()) set.add(k);
+    return on.filter(k => set.has(k));
   }
-  if (favoritesView()) return on;
+  if (favoritesView()) return leaguesWithFaves();
   return on.includes(single) ? [single] : on.slice(0, 1);
+}
+
+// Whether a game belongs on the board at all.
+function gameVisible(g) {
+  if (favoritesView()) return isFavoriteGame(g);
+  if (combine) {
+    // A favourite always shows when Favorites is checked, even if that league's own
+    // conference chips would have filtered it out — the point is to never miss your team.
+    if (multi.has(FAVES) && isFavoriteGame(g)) return true;
+    if (!multi.size) return passesFilters(g);
+    return multi.has(g.league) && passesFilters(g);
+  }
+  return passesFilters(g);
 }
 function saveSelection() {
   store.set('enabled', [...enabled]);
@@ -746,11 +777,9 @@ function orderLive(live) {
 function render() {
   for (const g of games) g.tier = isLive(g) ? tierOf(g) : 0;
 
-  const showLeague = activeLeagues().length > 1;
-  const visible = games.filter(g => {
-    if (favoritesView()) return isFavoriteGame(g);
-    return passesFilters(g);
-  });
+  const visible = games.filter(gameVisible);
+  // Tag cards with their league whenever the board actually mixes more than one.
+  const showLeague = new Set(visible.map(g => g.league)).size > 1;
 
   const perBucket = { in: [], pre: [], post: [] };
   for (const g of visible) (perBucket[g.state] || perBucket.pre).push(g);
@@ -794,7 +823,7 @@ function render() {
   for (const id of bandState.keys()) if (!seen.has(id)) bandState.delete(id);
 
   els.empty.hidden = visible.length > 0;
-  els.empty.textContent = favoritesView()
+  els.empty.textContent = favoritesView() || (combine && multi.has(FAVES) && !pickedLeagues().length)
     ? 'No games today for your favorite teams.'
     : 'No games match these filters.';
   hasRendered = true;
@@ -848,7 +877,9 @@ function renderFilters() {
   if (combine || favoritesView()) {
     els.filters.innerHTML = '';
     els.filters.hidden = true;
-    const leagues = favoritesView() ? [] : act.filter(hasGroups);
+    // Conference chips belong to whole leagues only. A league that is on the board purely to
+    // supply favourites has nothing to filter, so it gets no section.
+    const leagues = favoritesView() ? [] : pickedLeagues().filter(hasGroups);
     els.combinedFilters.hidden = favoritesView() || !leagues.length;
     if (!els.combinedFilters.hidden) {
       // Rebuilding the list throws away where the user had scrolled to, which is very
@@ -873,11 +904,15 @@ function renderFilters() {
 }
 
 function renderHint() {
-  const act = activeLeagues();
-  const live = games.filter(isLive).length;
-  if (favoritesView()) { els.hint.textContent = `Favorites · ${act.length} leagues`; return; }
+  const live = games.filter(g => isLive(g) && gameVisible(g)).length;
+  const livePart = live ? ` · ${live} live` : '';
+  if (favoritesView()) { els.hint.textContent = `Favorites${livePart}`; return; }
   if (combine) {
-    els.hint.textContent = `${act.length} leagues${live ? ` · ${live} live` : ''}`;
+    const n = pickedLeagues().length;
+    const parts = [];
+    if (multi.has(FAVES)) parts.push('Favorites');
+    if (n) parts.push(`${n} league${n === 1 ? '' : 's'}`);
+    els.hint.textContent = (parts.join(' + ') || 'All leagues') + livePart;
     return;
   }
   els.hint.textContent = live ? `${live} live` : '';
@@ -885,12 +920,17 @@ function renderHint() {
 
 function renderLeagueLabel() {
   if (favoritesView()) { els.leagueLabel.textContent = '★ Favorites'; return; }
-  const act = activeLeagues();
   if (combine) {
-    els.leagueLabel.textContent = act.length === LEAGUE_ORDER.filter(k => enabled.has(k)).length
-      ? 'All leagues' : act.map(k => LEAGUES[k].short).join(', ');
+    const picked = pickedLeagues();
+    const all = picked.length === enabledLeagues().length;
+    const leagues = all ? 'All leagues' : picked.map(k => LEAGUES[k].short).join(', ');
+    if (!multi.size) { els.leagueLabel.textContent = 'All leagues'; return; }
+    els.leagueLabel.textContent = multi.has(FAVES)
+      ? (picked.length ? `★ + ${leagues}` : '★ Favorites')
+      : leagues;
     return;
   }
+  const act = activeLeagues();
   els.leagueLabel.textContent = LEAGUES[act[0]] ? LEAGUES[act[0]].short : '—';
 }
 
@@ -903,9 +943,17 @@ function renderLeagueMenu() {
       <span class="grow">Combine Selected Leagues<span class="sub">${combine
         ? 'Pick as many as you like' : 'One league at a time'}</span></span>
     </button>`);
-  if (!combine) {
-    rows.push(`<button data-league="favorites">
-        <span class="check">${single === 'favorites' ? '✓' : ''}</span>
+  if (combine) {
+    // Favorites is selectable alongside whole leagues, so you can take just your teams out
+    // of one sport and still have another sport in full.
+    const picked = multi.has(FAVES);
+    rows.push(`<button data-league="${FAVES}">
+        <span class="box${picked ? ' on' : ''}">${picked ? '✓' : ''}</span>
+        <span class="grow">★ Favorites<span class="sub">Your teams from every league</span></span>
+      </button>`);
+  } else {
+    rows.push(`<button data-league="${FAVES}">
+        <span class="check">${single === FAVES ? '✓' : ''}</span>
         <span class="grow">★ Favorites<span class="sub">Your teams, every league</span></span>
       </button>`);
   }
@@ -970,9 +1018,11 @@ els.leagueMenu.addEventListener('click', e => {
   if (btn.dataset.act === 'combine') {
     combine = !combine;
     if (combine && !multi.size) {
-      // Turning it on with nothing picked: start from where the user already was.
-      if (single && single !== 'favorites') multi.add(single);
-      else for (const k of LEAGUE_ORDER) if (enabled.has(k)) multi.add(k);
+      // Turning it on with nothing picked: carry over wherever the user already was, so the
+      // board does not change under them in the same tap.
+      if (single === FAVES) multi.add(FAVES);
+      else if (single) multi.add(single);
+      else for (const k of enabledLeagues()) multi.add(k);
     }
     renderLeagueMenu();
     onSelectionChanged();
@@ -1215,7 +1265,7 @@ els.panel.addEventListener('click', e => {
     const k = leagueRow.dataset.league;
     if (enabled.has(k)) enabled.delete(k); else enabled.add(k);
     if (!enabled.size) enabled.add(k);                       // never zero leagues
-    if (!enabled.has(single) && single !== 'favorites') single = [...enabled][0];
+    if (!enabled.has(single) && single !== FAVES) single = [...enabled][0];
     for (const m of [...multi]) if (!enabled.has(m)) multi.delete(m);
     renderPanelLeagues();
     onSelectionChanged();
