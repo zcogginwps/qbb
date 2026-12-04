@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '2';
+const APP_VERSION = '3';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -192,7 +192,7 @@ function applyGroups(lg, raw, extraRaw) {
       // Each team keeps its real conference name, so the picker can still say a team is in
       // the Mountain West even though the chip reads "Group of 5".
       groups.push({
-        id: cg.rest.id, name: cg.rest.label,
+        id: cg.rest.id, name: cg.rest.label, title: cg.rest.title,
         teams: rest.flatMap(g => g.teams.map(t => ({ ...t, conf: g.name }))),
       });
     }
@@ -206,7 +206,9 @@ function applyGroups(lg, raw, extraRaw) {
     }
     // A bucket with no roster: anything in the feed that is in none of the trees above.
     // In college basketball that is the D2/D3/NAIA opponents the D1 feed carries.
-    if (cg.unknown) groups.push({ id: cg.unknown.id, name: cg.unknown.label, teams: [] });
+    if (cg.unknown) {
+      groups.push({ id: cg.unknown.id, name: cg.unknown.label, title: cg.unknown.title, teams: [] });
+    }
   } else {
     groups = raw;
   }
@@ -233,20 +235,21 @@ function groupIdFor(lg, teamId) {
   return cg && cg.unknown ? cg.unknown.id : null;
 }
 
-// A league may want a group off to begin with (FCS roughly doubles a fall Saturday). The
-// 'all' sentinel cannot express that, so the first time groups load for an untouched league
-// the sentinel is replaced by the explicit set minus those groups.
+// College leagues start narrow and let the user opt in: football on the Power 4, basketball
+// on the five majors, both plus ranked and starred games. That is what the two single-sport
+// apps already do, and it is deliberate - a full college slate is 70+ games. The 'all'
+// sentinel cannot express it, so the first time groups load for an untouched league the
+// sentinel is replaced by the league's declared starting set.
 function seedDefaultFilters(lg) {
   const cg = LEAGUES[lg].collegeGroups;
-  const off = (cg && cg.extra || []).filter(e => e.defaultOff).map(e => e.id);
-  if (!off.length) return;
+  if (!cg || !cg.defaultOn) return;
   const f = filtersFor(lg);
   if (!f.has('all')) return;                 // the user has already chosen; leave it alone
   f.delete('all');
-  for (const g of groupsByLeague[lg] || []) if (!off.includes(g.id)) f.add(g.id);
+  for (const id of cg.defaultOn) f.add(id);
   f.add('fav');
   if (LEAGUES[lg].hasRankings) f.add('top25');
-  lset(lg, 'filters', [...f]);
+  lset(lg, 'filters_v2', [...f]);
 }
 
 // Whether the user has narrowed this league themselves. Seeding a default-off group (FCS)
@@ -290,7 +293,7 @@ const hasGroups = lg => (groupsByLeague[lg] || []).length > 1;
 const filterState = {};  // lg -> Set of group ids, plus 'fav' and 'top25'
 function filtersFor(lg) {
   if (!filterState[lg]) {
-    const saved = lget(lg, 'filters', null);
+    const saved = lget(lg, 'filters_v2', null);
     filterState[lg] = new Set(saved || []);
     if (!saved) filterState[lg].add('all');   // 'all' means "nothing excluded yet"
   }
@@ -317,14 +320,14 @@ function toggleFilter(lg, key) {
   }
   if (f.has(key)) f.delete(key); else f.add(key);
   if (![...f].some(k => k !== 'fav' && k !== 'top25')) f.add('all');  // never an empty board
-  lset(lg, 'filters', [...f]);
+  lset(lg, 'filters_v2', [...f]);
   markFiltered(lg);
   renderFilters();
   render();
 }
 function resetFilters(lg) {
   filterState[lg] = new Set(['all']);
-  lset(lg, 'filters', ['all']);
+  lset(lg, 'filters_v2', ['all']);
   lset(lg, 'filters_touched', false);
   seedDefaultFilters(lg);
   renderFilters();
@@ -949,8 +952,9 @@ function slideMovedCards(before) {
   }
 }
 
-function chipHtml(lg, key, label, on, extra = '') {
-  return `<button class="chip ${extra}${on ? ' on' : ''}" data-lg="${esc(lg)}" data-key="${esc(key)}">${esc(label)}</button>`;
+function chipHtml(lg, key, label, on, extra = '', title = '') {
+  return `<button class="chip ${extra}${on ? ' on' : ''}" data-lg="${esc(lg)}" data-key="${esc(key)}"${
+    title ? ` title="${esc(title)}"` : ''}>${esc(label)}</button>`;
 }
 
 function chipsFor(lg) {
@@ -960,7 +964,7 @@ function chipsFor(lg) {
   const out = [chipHtml(lg, 'fav', '★ Fav', all || f.has('fav'), 'fav')];
   if (L.hasRankings) out.push(chipHtml(lg, 'top25', 'Top 25', all || f.has('top25')));
   for (const g of groupsByLeague[lg] || []) {
-    out.push(chipHtml(lg, g.id, g.short, all || f.has(g.id)));
+    out.push(chipHtml(lg, g.id, g.short, all || f.has(g.id), '', g.title || g.name));
   }
   out.push(chipHtml(lg, 'all', 'All', all, 'all'));
   return out.join('');

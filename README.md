@@ -77,11 +77,13 @@ being hidden. Games where ESPN lists no network at all are hidden while the filt
 list with a heading per league and that league's conferences underneath, so narrowing college
 basketball to the SEC leaves college football showing everything.
 
-College conferences roll up honestly rather than into an "Other" bucket: football is the
-Power 4 plus Independents plus **Group of 5**, basketball is the five majors plus
-**Mid-Major**, and both carry a **Non-D1** chip for the D2, D3 and NAIA opponents the D1
-feeds include. College football fetches FBS and FCS in one request; **FCS is off by default**
-because it roughly doubles a fall Saturday.
+College conference chips are **exactly the scheme the two single-sport apps already use** —
+football is SEC, Big Ten, Big 12, ACC, Indep, G5, FCS, Div 2; basketball is the five majors
+plus Mid, with Div 2 added here. So are the defaults, which matter just as much: football
+starts on the Power 4 and basketball on the five majors, both plus ranked and starred games,
+and everything else is opt-in. A full college slate is 70+ games, so starting with everything
+on is not a neutral choice. Don't "improve" these; see `upset-alert/notes/QBB-BUILD-HANDOFF.md`
+§4b.
 
 ## Not in v1, on purpose
 

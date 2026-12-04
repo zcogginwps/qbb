@@ -81,15 +81,18 @@ const LEAGUES = {
     unitName: 'score', unitDiv: 8, demoBase: 20,
     hasRankings: true, pricing: 'spread',
     standingsParam: 'group=80',
+    // EXACTLY the scheme the college football app already uses - same chips, same labels,
+    // same defaults. Do not "improve" these; they were settled there first.
     collegeGroups: {
-      // Own chip: the Power 4 plus Independents, which is really Notre Dame and should not
-      // be buried in a Group of 5 bucket.
-      own: ['8', '5', '4', '1', '18'],   // SEC, Big Ten, Big 12, ACC, FBS Independents
-      rest: { id: 'g5', label: 'Group of 5' },
+      own: ['8', '5', '4', '1', '18'],   // SEC, Big Ten, Big 12, ACC, Independents
+      rest: { id: 'g5', label: 'G5',
+              title: 'Group of 5: American, CUSA, MAC, Mountain West, Pac-12, Sun Belt' },
       // A second standings tree, fetched once and cached, so FCS teams are recognised rather
-      // than falling through to Non-D1.
-      extra: [{ id: 'fcs', label: 'FCS', param: 'group=81', defaultOff: true }],
-      unknown: { id: 'nond1', label: 'Non-D1' },
+      // than falling through to Div 2.
+      extra: [{ id: 'fcs', label: 'FCS', param: 'group=81' }],
+      unknown: { id: 'd2', label: 'Div 2', title: 'Everything below Division I' },
+      // Power 4 and ranked games to begin with; G5, Independents, FCS and Div 2 are opt-in.
+      defaultOn: ['8', '5', '4', '1'],
     },
   },
 
@@ -123,12 +126,14 @@ const LEAGUES = {
     // 32 conferences is far too many chips. These five get their own and the rest roll into
     // Mid-Major. Basketball conference ids - they do NOT match football's (8 is the Big 12
     // here and the SEC there).
+    // EXACTLY the scheme the NCAAM app already uses, plus the Div 2 chip Zane asked for.
     collegeGroups: {
       own: ['23', '7', '8', '2', '4'],   // SEC, Big Ten, Big 12, ACC, Big East
-      rest: { id: 'mid', label: 'Mid-Major' },
+      rest: { id: 'mid', label: 'Mid', title: 'Every other Division I conference' },
       // The D1 feed carries non-D1 opponents (8 of them on 2026-12-02: Haskell, Piedmont,
       // Penn State Scranton...). They are in no D1 standings tree, so they land here.
-      unknown: { id: 'nond1', label: 'Non-D1' },
+      unknown: { id: 'd2', label: 'Div 2', title: 'Everything below Division I' },
+      defaultOn: ['23', '7', '8', '2', '4'],   // majors + ranked; Mid and Div 2 are opt-in
     },
   },
   ncaaw: {
@@ -147,8 +152,9 @@ const LEAGUES = {
     // Verified: the women's conference ids are identical to the men's.
     collegeGroups: {
       own: ['23', '7', '8', '2', '4'],
-      rest: { id: 'mid', label: 'Mid-Major' },
-      unknown: { id: 'nond1', label: 'Non-D1' },
+      rest: { id: 'mid', label: 'Mid', title: 'Every other Division I conference' },
+      unknown: { id: 'd2', label: 'Div 2', title: 'Everything below Division I' },
+      defaultOn: ['23', '7', '8', '2', '4'],
     },
   },
   wnba: {
