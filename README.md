@@ -30,6 +30,7 @@ Claude Code sandbox and it caches, which means debugging a stale file.
 | `index.html` / `style.css` | Shell and dark theme. |
 | `scripts/bump.sh` | Stamps a build number into `app.js`, `index.html` and `version.json`. |
 | `scripts/serve.py` | Local dev server that sends `no-store`. |
+| `icons/` | `icon.svg` is the artwork; the two PNGs are the same thing rendered square, because iOS ignores SVG icons and the manifest both. |
 
 Those first two files are a deliberate seam. ESPN's endpoints are undocumented and have already
 changed shape twice (odds stripped at kickoff; rankings cut to the current week), and a licensed

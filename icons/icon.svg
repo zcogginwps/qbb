@@ -1,12 +1,57 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs><clipPath id="cB"><rect width="512" height="512" rx="110"/></clipPath></defs>
+<g clip-path="url(#cB)">
   <rect width="512" height="512" fill="#0b0d12"/>
-  <!-- the quad box: four panes, the top-left one lit because that is where the best game goes -->
-  <g fill="none" stroke="#2a3142" stroke-width="16">
-    <rect x="56" y="56" width="180" height="180" rx="16"/>
-    <rect x="276" y="56" width="180" height="180" rx="16"/>
-    <rect x="56" y="276" width="180" height="180" rx="16"/>
-    <rect x="276" y="276" width="180" height="180" rx="16"/>
+  <rect x="0" y="0" width="252" height="252" fill="#1b4f9c"/>
+  <rect x="260" y="0" width="252" height="252" fill="#146b45"/>
+  <rect x="0" y="260" width="252" height="252" fill="#8a1a2a"/>
+  <rect x="260" y="260" width="252" height="252" fill="#e6b422"/>
+  <rect x="0" y="0" width="512" height="512" fill="#000" opacity=".18"/>
+</g>
+<defs>
+  <radialGradient id="leather" cx=".38" cy=".32" r=".8">
+    <stop offset="0" stop-color="#b8692e"/><stop offset=".45" stop-color="#8e4a1d"/><stop offset="1" stop-color="#4b2410"/>
+  </radialGradient>
+  <radialGradient id="orange" cx=".36" cy=".30" r=".82">
+    <stop offset="0" stop-color="#f3933f"/><stop offset=".5" stop-color="#d2641f"/><stop offset="1" stop-color="#8a3a10"/>
+  </radialGradient>
+  <radialGradient id="horse" cx=".36" cy=".30" r=".85">
+    <stop offset="0" stop-color="#fffdf7"/><stop offset=".55" stop-color="#f0e9da"/><stop offset="1" stop-color="#c3b9a5"/>
+  </radialGradient>
+  <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+    <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#000" flood-opacity=".5"/>
+  </filter>
+</defs>
+<g transform="translate(260.4 140.8) rotate(-32)" filter="url(#shadow)"><g>
+  <ellipse rx="149.6" ry="91.2" fill="url(#leather)" stroke="#2f1608" stroke-width="4.6"/>
+  <ellipse rx="149.6" ry="91.2" fill="url(#sheen)"/>
+  <path d="M-149.6 0 Q0 -20.1 149.6 0" fill="none" stroke="#3a1c0c" stroke-width="2.7" opacity=".7"/>
+  <path d="M-116.8 -54.7 Q-94.9 0 -116.8 54.7" fill="none" stroke="#f4efe6" stroke-width="7.3" stroke-linecap="round" opacity=".9"/>
+  <path d="M116.8 -54.7 Q94.9 0 116.8 54.7" fill="none" stroke="#f4efe6" stroke-width="7.3" stroke-linecap="round" opacity=".9"/>
+  <line x1="-67.5" y1="0" x2="67.5" y2="0" stroke="#2f1608" stroke-width="10.9" stroke-linecap="round" opacity=".55"/>
+  <line x1="-67.5" y1="0" x2="67.5" y2="0" stroke="#f4efe6" stroke-width="5.5" stroke-linecap="round"/>
+  <g stroke="#f4efe6" stroke-width="7.3" stroke-linecap="round"><line x1="-47.4" y1="-13.7" x2="-47.4" y2="13.7"/><line x1="-23.7" y1="-14.6" x2="-23.7" y2="14.6"/><line x1="0.0" y1="-15.5" x2="0.0" y2="15.5"/><line x1="23.7" y1="-14.6" x2="23.7" y2="14.6"/><line x1="47.4" y1="-13.7" x2="47.4" y2="13.7"/></g>
+  <g stroke="#b59f86" stroke-width="1.8" stroke-linecap="round" opacity=".8"><line x1="-44.7" y1="-11.9" x2="-44.7" y2="11.9"/><line x1="-21.0" y1="-12.8" x2="-21.0" y2="12.8"/><line x1="2.7" y1="-13.7" x2="2.7" y2="13.7"/><line x1="26.5" y1="-12.8" x2="26.5" y2="12.8"/><line x1="50.2" y1="-11.9" x2="50.2" y2="11.9"/></g>
+</g></g>
+<g transform="translate(172.1 232.0)" filter="url(#shadow)"><g>
+  <circle r="106.0" fill="url(#orange)" stroke="#53230c" stroke-width="5.3"/>
+  <circle r="106.0" fill="url(#sheen)"/>
+  <g fill="none" stroke="#3b1a09" stroke-width="7.4" stroke-linecap="round" opacity=".92">
+    <line x1="-103.8" y1="0" x2="103.8" y2="0"/>
+    <line x1="0" y1="-103.8" x2="0" y2="103.8"/>
+    <path d="M-63.6 -84.8 Q-14.8 0 -63.6 84.8"/>
+    <path d="M63.6 -84.8 Q14.8 0 63.6 84.8"/>
   </g>
-  <rect x="56" y="56" width="180" height="180" rx="16" fill="#ffd166"/>
-  <path d="M146 96l18 37 41 6-30 29 7 41-36-19-36 19 7-41-30-29 41-6z" fill="#0b0d12"/>
+</g></g>
+<g transform="translate(360.5 240.9)" filter="url(#shadow)"><g>
+  <circle r="85.4" fill="url(#horse)" stroke="#b3a893" stroke-width="3.0"/>
+  <circle r="85.4" fill="url(#sheen)"/>
+  <path d="M-49.5 -70.0 Q-17.1 0.0 -49.5 70.0" fill="none" stroke="#b5392c" stroke-width="2.6" opacity=".85"/><line x1="-37.1" y1="-59.7" x2="-53.3" y2="-60.3" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="-30.6" y1="-38.7" x2="-46.6" y2="-41.3" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="-26.8" y1="-17.7" x2="-42.4" y2="-22.3" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="-25.9" y1="3.3" x2="-40.7" y2="-3.3" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="-27.7" y1="24.2" x2="-41.5" y2="15.7" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="-32.3" y1="45.1" x2="-44.9" y2="34.9" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="-39.5" y1="65.8" x2="-50.9" y2="54.2" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M49.5 -70.0 Q17.1 0.0 49.5 70.0" fill="none" stroke="#b5392c" stroke-width="2.6" opacity=".85"/><line x1="50.9" y1="-54.2" x2="39.5" y2="-65.8" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="44.9" y1="-34.9" x2="32.3" y2="-45.1" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="41.5" y1="-15.7" x2="27.7" y2="-24.2" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="40.7" y1="3.3" x2="25.9" y2="-3.3" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="42.4" y1="22.3" x2="26.8" y2="17.7" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="46.6" y1="41.3" x2="30.6" y2="38.7" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/><line x1="53.3" y1="60.3" x2="37.1" y2="59.7" stroke="#c0392b" stroke-width="3.2" stroke-linecap="round"/>
+</g></g>
+<rect x="76" y="356" width="360" height="112" rx="30" fill="#0b0d12" stroke="#ffd166" stroke-width="6"/>
+<text x="256" y="442" text-anchor="middle" font-size="96" fill="#ffd166" font-family="-apple-system,'SF Pro Display','Helvetica Neue',Arial,sans-serif" font-weight="900" letter-spacing="6">QBB</text>
 </svg>
