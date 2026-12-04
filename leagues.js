@@ -16,6 +16,15 @@
  *
  *   rule 'one-score' : Tier 1 is "within one unit" and already includes a tie.
  *   rule 'tie'       : Tier 1 is a level game; Tier 2 is a one-unit lead.
+ *   rule 'strokes'   : golf. Tier 1 is "within `unit` strokes" of the lead and every tier
+ *                      above is another `unit`. Settled with Zane 2026-12-03 at two strokes:
+ *                      on the last hole one stroke is very possible, two unlikely but
+ *                      plausible, three effectively impossible -- and a two-stroke swing that
+ *                      DOES land makes a playoff, which is Tier 1 anyway. Measured over every
+ *                      hole of 68 completed 2026 PGA and LPGA events this sits in Tier 1 82%
+ *                      of the time, which is accepted deliberately: a tournament is ONE card,
+ *                      not a sport full of them, so it crowds nothing out. Do not "fix" it;
+ *                      see upset-alert/notes/QBB-golf-design.md.
  *   rule 'reach'     : basketball only, and deliberately different — the margin divided by
  *                      what is still in reach, so the tier moves with the clock as well as
  *                      the score. Do not replace this with point ranges; that was proposed
@@ -239,7 +248,33 @@ const LEAGUES = {
 };
 
 // Dropdown order. Also the order leagues stack in on a combined board.
-const LEAGUE_ORDER = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'mlb', 'mls', 'epl', 'ucl'];
+/* ---------- golf ----------
+ * Golf is not head to head, so these entries carry `format: 'leaderboard'`, which is the one
+ * flag the rest of the app branches on. A golf "game" is a whole tournament: one card, with
+ * the top of the leaderboard on it, plus any favourite players who are not in that top.
+ *
+ * `margin` is first place against second and nothing else, by decision -- people care who
+ * wins the thing, not who comes fifth.
+ *
+ * `broadcastMinutes` is one DAY's telecast, not the tournament, because the combined sort
+ * asks how much is left to watch right now. Round coverage runs about five and a half hours.
+ */
+const GOLF = {
+  sport: 'golf', format: 'leaderboard', groups: null, collegeGroups: null,
+  calendar: 'event', clock: 'holes', rounds: 4, holes: 18,
+  broadcastMinutes: 330,
+  tier: { rule: 'strokes', unit: 2, bands: 6, bottomSlot: 6 },
+  unitName: 'stroke', unitDiv: 1, demoBase: 0,
+  hasRankings: false, pricing: 'none',
+};
+LEAGUES.pga  = { ...GOLF, label: 'PGA Tour', short: 'PGA', slug: 'pga' };
+LEAGUES.lpga = { ...GOLF, label: 'LPGA', short: 'LPGA', slug: 'lpga' };
+// ESPN still calls the DP World Tour "eur". Korn Ferry is 'ntw'; 'web.com' is a dead slug
+// that 400s, in case anyone is tempted by the old name.
+LEAGUES.dpwt = { ...GOLF, label: 'DP World Tour', short: 'DPWT', slug: 'eur' };
+
+const LEAGUE_ORDER = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'mlb', 'mls', 'epl', 'ucl',
+                      'pga', 'lpga', 'dpwt'];
 
 for (const key of LEAGUE_ORDER) LEAGUES[key].key = key;
 
@@ -249,6 +284,7 @@ for (const key of LEAGUE_ORDER) LEAGUES[key].key = key;
 const SEASONS = {
   nfl: [9, 2], ncaaf: [8, 1], nba: [10, 6], ncaam: [11, 4], ncaaw: [11, 4],
   wnba: [5, 10], nhl: [10, 6], mlb: [3, 10], mls: [2, 12], epl: [8, 5], ucl: [9, 6],
+  pga: [1, 11], lpga: [1, 11], dpwt: [1, 12],
 };
 function inSeason(key, month) {
   const s = SEASONS[key];
@@ -298,6 +334,7 @@ const SPORTS = {
   hockey:     { label: 'Hockey',     icon: '🏒' },
   baseball:   { label: 'Baseball',   icon: '⚾' },
   soccer:     { label: 'Soccer',     icon: '⚽' },
+  golf:       { label: 'Golf',       icon: '⛳' },
 };
 const sportOf = key => SPORTS[(LEAGUES[key] || {}).sport] || { label: '', icon: '' };
 

@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -112,7 +112,46 @@ for (const lg of LEAGUE_ORDER) {
 const favTeamIds = lg => new Set((favTeams[lg] || []).map(t => t.id));
 function isTeamFavorite(g) {
   const ids = favTeamIds(g.league);
+  // In golf the favourites are players, so a tournament counts as yours when anyone you
+  // follow is in the field. That is also what puts their row on the card below the top three.
+  if (isBoard(g)) return (g.players || []).some(p => ids.has(p.id));
   return ids.has(g.home.id) || ids.has(g.away.id);
+}
+const favPlayersIn = g => (g.players || []).filter(p => favTeamIds(g.league).has(p.id));
+
+/* The pool the favourite-player picker chooses from.
+ *
+ * There is no ranked list to use. ESPN's golf standings endpoint returns `children: []` for
+ * every season tried, so there is no FedExCup or Race to CME Globe to read, and the athletes
+ * endpoint is 4,400 names in no useful order. A fixed cutoff would be arbitrary anyway:
+ * 632 players teed it up on the PGA Tour in 2026, and amateurs play real fields and
+ * occasionally contend, so "pros only" would drop the player you actually want.
+ *
+ * So the pool builds itself out of the fields the app has already loaded. It is always the
+ * people playing this week, it grows across the season, and it costs no extra request.
+ */
+const PLAYER_CAP = 500;
+const playerPool = {};
+for (const lg of LEAGUE_ORDER) {
+  if (LEAGUES[lg].format === 'leaderboard') playerPool[lg] = lget(lg, 'players', []);
+}
+function rememberPlayers(list) {
+  const touched = new Set();
+  for (const g of list) {
+    if (!isBoard(g) || !(g.players || []).length) continue;
+    const pool = playerPool[g.league] || [];
+    const byId = new Map(pool.map(p => [p.id, p]));
+    for (const p of g.players) {
+      if (!p.id || !p.full) continue;
+      byId.set(p.id, { id: p.id, name: p.name, full: p.full, flag: p.flag || '' });
+    }
+    // Most recently seen first, so the current field is at the top of the picker.
+    const fresh = g.players.map(p => p.id);
+    const rest = [...byId.keys()].filter(id => !fresh.includes(id));
+    playerPool[g.league] = [...fresh, ...rest].slice(0, PLAYER_CAP).map(id => byId.get(id));
+    touched.add(g.league);
+  }
+  for (const lg of touched) lset(lg, 'players', playerPool[lg]);
 }
 function isFavoriteGame(g) {
   return !favExcluded[g.league].has(g.id) && (favGames[g.league].has(g.id) || isTeamFavorite(g));
@@ -329,6 +368,9 @@ const userFiltered = lg => !!lget(lg, 'filters_touched', false);
 function markFiltered(lg) { lset(lg, 'filters_touched', true); }
 
 async function loadGroups(lg) {
+  // Golf has no conferences and its standings endpoint returns an empty tree anyway, so
+  // without this every refresh fires a pointless request per golf league.
+  if (LEAGUES[lg].format === 'leaderboard') return;
   if (groupsByLeague[lg] || groupsLoading.has(lg)) return;
   const cached = lget(lg, 'groups', null);
   // A cache written before this league gained an extra tree (FCS) has no `extra`, and would
@@ -372,6 +414,8 @@ function filtersFor(lg) {
 }
 function passesFilters(g) {
   const lg = g.league;
+  // Golf has no conferences to filter by, and a tournament has no home/away to look up.
+  if (isBoard(g)) return true;
   const f = filtersFor(lg);
   if (f.has('all')) return true;
   if (f.has('fav') && isFavoriteGame(g)) return true;
@@ -409,7 +453,24 @@ function resetFilters(lg) {
  * Each sport reports time differently, so everything below funnels into two shared numbers:
  * `fractionLeft` (how much of the game is still to play, 0..1) and `tierOf`.
  */
-function diff(g) { return Math.abs(g.home.score - g.away.score); }
+// Golf is a leaderboard, not a matchup, so the few places that reach into home/away have to
+// ask first. This is the only flag the rest of the app branches on.
+const isBoard = g => g.format === 'leaderboard';
+
+// First place against second, and nothing else — people care who wins the thing, not who
+// comes fifth. A tie for the lead is a margin of zero, which is correct: nothing separates
+// them, and it happens on about a quarter of all final-round holes.
+function leadMargin(g) {
+  const ps = g.players || [];
+  if (ps.length < 2) return 0;
+  const sorted = ps.map(p => p.score).filter(v => typeof v === 'number').sort((a, b) => a - b);
+  return sorted.length < 2 ? 0 : sorted[1] - sorted[0];
+}
+
+function diff(g) {
+  if (isBoard(g)) return leadMargin(g);
+  return Math.abs(g.home.score - g.away.score);
+}
 function isLive(g) { return g.state === 'in'; }
 const L_OF = g => LEAGUES[g.league];
 
@@ -443,6 +504,10 @@ function fractionLeft(g) {
   const L = L_OF(g);
   if (g.state === 'post') return 0;
   if (g.state !== 'in') return 1;
+  // Golf: how much of TODAY'S round is left, since broadcastMinutes is one day's coverage.
+  // The last group on the course decides when the telecast ends, which is what `holesLeft`
+  // already measures.
+  if (isBoard(g)) return Math.max(0, Math.min(1, g.holesLeft / (L.holes || 18)));
   if (L.clock === 'up') return Math.max(0, (L.regMinutes - soccerMinute(g)) / L.regMinutes);
   if (L.clock === 'innings') {
     const total = L.regPeriods * 2 * L.outsPerInning;
@@ -516,8 +581,11 @@ function tierOf(g) {
   const L = L_OF(g), t = L.tier;
   if (t.rule === 'reach') return reachTier(g);
   const m = diff(g);
-  const band = t.rule === 'tie'
-    ? Math.min(m + 1, t.bands)
+  // 'strokes': Tier 1 is within `unit` of the lead, and every tier above is another `unit`.
+  // Unlike 'one-score' this counts from zero rather than rounding up, so 0-2 is Tier 1,
+  // 3-4 Tier 2, 5-6 Tier 3 and so on.
+  const band = t.rule === 'tie' ? Math.min(m + 1, t.bands)
+    : t.rule === 'strokes' ? Math.min(t.bands, m <= t.unit ? 1 : 2 + Math.floor((m - t.unit - 1) / t.unit))
     : Math.min(Math.max(1, Math.ceil(m / t.unit)), t.bands);
   return band < t.bands ? band : t.bottomSlot;
 }
@@ -525,7 +593,7 @@ function tierOf(g) {
 // What goes on the card: the margin in that sport's own words, not the tier number.
 function tierLabel(g) {
   const L = L_OF(g), m = diff(g);
-  if (m === 0) return 'Tied';
+  if (m === 0) return isBoard(g) ? 'Tied lead' : 'Tied';
   const n = Math.ceil(m / (L.unitDiv || 1));
   return `${n} ${L.unitName}${n === 1 ? '' : 's'}`;
 }
@@ -534,6 +602,7 @@ function tierLabel(g) {
 // Upcoming. Derived from the moneyline, which exists in every league, rather than the point
 // spread, which is only a real number in football and basketball.
 function pregameEdge(g) {
+  if (isBoard(g)) return 0.5;          // no line on a tournament; sorts between the extremes
   const p = g.fav && g.fav.prob;
   if (p) return Math.abs(p.home - p.away);
   if (g.fav && typeof g.fav.points === 'number') return Math.min(1, g.fav.points / 28);
@@ -548,6 +617,7 @@ function isDelayed(g) {
 function isNewGame(g) {
   const L = L_OF(g);
   if (!isLive(g)) return false;
+  if (isBoard(g)) return false;         // a tournament is never "just tipped off"
   if (L.clock === 'down') return g.period <= 1 && g.clock >= (L.newGameSeconds || 0);
   if (L.clock === 'up') return soccerMinute(g) <= 3;
   if (L.clock === 'innings') return (g.period || 1) <= 1 && outsDone(g) < 3;
@@ -558,16 +628,19 @@ function isNewGame(g) {
 // keep whatever spot they already had.
 function isClockUnstable(g) {
   const L = L_OF(g);
+  if (isBoard(g)) return false;
   if (L.clock !== 'down' || !isLive(g)) return false;
   if (g.period < 1 || g.period > L.regPeriods || isBreak(g)) return false;
   return g.clock === 0 || g.clock === L.periodSeconds;
 }
 
 function winner(g) {
+  if (isBoard(g)) return null;
   return g.state === 'post' && g.home.score !== g.away.score
     ? (g.home.score > g.away.score ? g.home : g.away) : null;
 }
 function bestRanks(g) {
+  if (isBoard(g)) return [99, 99];
   return [g.home.curated || 99, g.away.curated || 99].sort((a, b) => a - b);
 }
 
@@ -741,6 +814,7 @@ async function refresh() {
     });
     games = DEMO ? applyDemo(out) : out;
     markRegional(games);
+    rememberPlayers(games);
     store.set('odds', oddsCache);
     lastFetched = new Date();
     byId('demo-badge').hidden = !DEMO;
@@ -907,7 +981,96 @@ function basesText(g) {
   return `${runners} · ${b.outs} out${b.outs === 1 ? '' : 's'}`;
 }
 
+/* ---------- golf cards ----------
+ * A tournament is one card carrying the top of the leaderboard. Three rows on a combined
+ * board, ten when golf has the board to itself, and in BOTH cases any favourite player who
+ * did not make that cut is appended with their real position — so the card grows when you
+ * follow a lot of golfers, which Zane's call: if that happens to you, you like golf.
+ */
+const expanded = new Set();          // tournament ids showing the full field
+
+function parText(v) {
+  if (typeof v !== 'number') return '--';
+  return v === 0 ? 'E' : v > 0 ? `+${v}` : `${v}`;
+}
+
+// Position with ties marked, computed from the scores rather than trusted from `order`,
+// which is a plain sequence and does not mark them.
+function posText(g, p) {
+  const all = (g.players || []).map(x => x.score).filter(v => typeof v === 'number');
+  if (typeof p.score !== 'number') return '--';
+  const better = all.filter(v => v < p.score).length;
+  const tied = all.filter(v => v === p.score).length;
+  return `${tied > 1 ? 'T' : ''}${better + 1}`;
+}
+
+function thruText(g, p) {
+  if (p.note) return p.note;                        // MC, WD, DQ
+  if (g.state === 'post') return '';
+  if (!p.round || p.thru === 0) return '--';
+  return p.thru >= (L_OF(g).holes || 18) ? 'F' : `${p.thru}`;
+}
+
+// The rows this card shows: the top N, then any favourites who missed that cut.
+function boardRows(g, limit) {
+  const ps = g.players || [];
+  const top = ps.slice(0, limit);
+  const shown = new Set(top.map(p => p.id));
+  const extra = favPlayersIn(g).filter(p => !shown.has(p.id));
+  return [...top.map(p => ({ p, fav: false })), ...extra.map(p => ({ p, fav: true }))];
+}
+
+// Position, flag, name, total to par, thru. Strokes back is deliberately NOT shown: it is
+// the total minus the leader's total, so it would be a second way of saying the same thing
+// in a row that has to stay one line on a phone.
+function playerRow(g, p, isFav, starred) {
+  return `<div class="plr${isFav ? ' extra' : ''}${starred ? ' star-on' : ''}">
+    <span class="ppos">${esc(posText(g, p))}</span>
+    ${p.flag ? `<img class="pflag" src="${esc(p.flag)}" alt="" loading="lazy">` : '<span class="pflag"></span>'}
+    <span class="pname" title="${esc(p.full)}">${esc(p.name || p.full)}</span>
+    <span class="pscore${typeof p.score === 'number' && p.score < 0 ? ' under' : ''}">${esc(parText(p.score))}</span>
+    <span class="pthru">${esc(thruText(g, p))}</span>
+  </div>`;
+}
+
+function golfStatusHtml(g) {
+  if (g.state === 'post') return '<span class="q">Final</span>';
+  if (g.state === 'in') {
+    return `<span class="q">R${g.round}</span><span class="clock">thru ${g.thru}</span>`;
+  }
+  // Between rounds the event is still running but nothing is on. Before it starts, the date.
+  if (g.round && g.thru) {
+    return `<span class="q">R${g.round} done</span><span class="day">R${g.round + 1} next</span>`;
+  }
+  const { time, day } = fmtTipoff(g.date);
+  return `<span class="q">${esc(time)}</span>${day ? `<span class="day">${esc(day)}</span>` : ''}`;
+}
+
+function golfCardHtml(g, fav, showLeague) {
+  const L = L_OF(g);
+  const open = expanded.has(g.id);
+  const limit = open ? (g.players || []).length : (showLeague ? 3 : 10);
+  const rows = boardRows(g, limit);
+  const ids = favTeamIds(g.league);
+  const hidden = (g.players || []).length - limit;
+  return `
+    <button class="star${fav ? ' on' : ''}" aria-label="${fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${fav}">${STAR_SVG}</button>
+    <div class="tourn">
+      <span class="tname" title="${esc(g.fullName)}">${esc(g.name)}</span>
+    </div>
+    <div class="status">${golfStatusHtml(g)}</div>
+    <div class="board">${rows.map(r => playerRow(g, r.p, r.fav, ids.has(r.p.id))).join('')}</div>
+    ${hidden > 0 || open ? `<button class="expand" data-expand="${esc(g.id)}">${
+        open ? 'Show less' : `Full leaderboard (${(g.players || []).length})`}</button>` : ''}
+    <div class="meta">
+      ${showLeague ? `<span class="league"><i class="sporticon">${sportOf(g.league).icon}</i>${esc(L.short)}</span>` : ''}
+      ${isLive(g) ? `<span class="tier">${esc(tierLabel(g))}</span>` : ''}
+      <span class="tv" title="${esc(g.tv)}">${esc(shortTv(g))}</span>
+    </div>`;
+}
+
 function cardHtml(g, fav, showLeague) {
+  if (isBoard(g)) return golfCardHtml(g, fav, showLeague);
   const L = L_OF(g);
   return `
     <button class="star${fav ? ' on' : ''}" aria-label="${fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${fav}">${STAR_SVG}</button>
@@ -1253,19 +1416,22 @@ function closePanel() {
 }
 
 const PANEL_TITLES = {
-  home: 'Settings', leagues: 'Leagues', tv: 'TV & Streaming', favlist: 'Favorite Teams',
-  favleagues: 'Add a Favorite Team', favgroups: 'Pick a Conference', favteams: 'Pick a Team',
+  home: 'Settings', leagues: 'Leagues', tv: 'TV & Streaming', favlist: 'Favorites',
+  favleagues: 'Add a Favorite', favgroups: 'Pick a Conference', favteams: 'Pick a Team',
+  favplayers: 'Pick a Player',
 };
 function showPanelView(view, arg) {
   panelView = view;
   if (view === 'favgroups') panelLeague = arg || panelLeague;
   if (view === 'favteams') panelGroup = arg || panelGroup;
   els.panelBack.hidden = view === 'home';
+  if (view === 'favplayers') panelLeague = arg || panelLeague;
   els.panelTitle.textContent = view === 'favgroups' ? LEAGUES[panelLeague].short
+    : view === 'favplayers' ? LEAGUES[panelLeague].short
     : view === 'favteams' ? (panelGroup ? panelGroup.short : 'Teams')
     : PANEL_TITLES[view];
   els.panelFoot.innerHTML = view === 'favlist'
-    ? '<button class="btn-primary" data-act="addteam">Add a Favorite Team</button>' : '';
+    ? '<button class="btn-primary" data-act="addteam">Add a Favorite</button>' : '';
   els.panelBody.scrollTop = 0;
   if (view === 'home') renderPanelHome();
   else if (view === 'leagues') renderPanelLeagues();
@@ -1273,10 +1439,12 @@ function showPanelView(view, arg) {
   else if (view === 'favlist') renderFavList();
   else if (view === 'favleagues') renderFavLeagues();
   else if (view === 'favgroups') renderFavGroups();
+  else if (view === 'favplayers') renderFavPlayers();
   else renderFavTeams();
 }
 function panelBack() {
   if (panelView === 'favteams') showPanelView('favgroups');
+  else if (panelView === 'favplayers') showPanelView('favleagues');
   else if (panelView === 'favgroups') showPanelView('favleagues');
   else if (panelView === 'favleagues') showPanelView('favlist');
   else showPanelView('home');
@@ -1295,7 +1463,7 @@ function renderPanelHome() {
         <span><span class="count">${tvOnly ? `${tvPkgs.size} on` : 'Off'}</span><span class="chev">\u203a</span></span>
       </button>
       <button class="cat-btn" data-view="favlist">
-        <span>Favorite Teams<span class="sub">Their games are starred automatically</span></span>
+        <span>Favorites<span class="sub">Teams and golfers, starred automatically</span></span>
         <span><span class="count">${teamCount ? `${teamCount} ★` : ''}</span><span class="chev">›</span></span>
       </button>
     </div>
@@ -1436,6 +1604,35 @@ async function renderFavTeams() {
   if (q) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
 }
 
+/* Golf's picker is one flat searchable list instead of league -> conference -> team, because
+ * golf has no conferences and the pool is a few hundred names. The current field sits at the
+ * top, since the moment you want to star someone is usually right after watching them. */
+function renderFavPlayers() {
+  const lg = panelLeague;
+  const pool = playerPool[lg] || [];
+  const ids = favTeamIds(lg);
+  // Anyone already starred stays listed even if they have dropped out of the pool.
+  const extra = (favTeams[lg] || []).filter(t => !pool.some(p => p.id === t.id))
+    .map(t => ({ id: t.id, name: t.name, full: t.full, flag: t.logo }));
+  const all = [...pool, ...extra];
+  const q = panelQuery.trim().toLowerCase();
+  const shown = q ? all.filter(p => (p.full || '').toLowerCase().includes(q)) : all;
+  panelTeams = all.map(p => ({ id: p.id, name: p.name, full: p.full, abbr: p.name, logo: p.flag, conf: LEAGUES[lg].short }));
+  els.panelBody.innerHTML =
+    `<input class="search" id="team-search" type="search" placeholder="Search players" value="${esc(panelQuery)}" autocomplete="off">`
+    + (all.length
+      ? (shown.length
+          ? `<p class="panel-note">Everyone the app has seen in a field this season. The players in this week's tournament are at the top.</p>
+             <ul class="team-list">${shown.map(p => teamRow(lg, { id: p.id, name: p.name, full: p.full, logo: p.flag, conf: '' }, ids.has(p.id))).join('')}</ul>`
+          : '<p class="panel-empty">No players match.</p>')
+      : `<p class="panel-empty">No players loaded yet.<br>Open this league on the board once and the field will appear here.</p>`);
+  const search = byId('team-search');
+  if (search) {
+    search.addEventListener('input', () => { panelQuery = search.value; renderFavPlayers(); });
+    if (q) { search.focus(); search.setSelectionRange(search.value.length, search.value.length); }
+  }
+}
+
 function toggleFavTeam(lg, id) {
   const list = favTeams[lg] || [];
   if (list.some(t => t.id === id)) {
@@ -1459,7 +1656,12 @@ els.panel.addEventListener('click', e => {
   if (e.target.closest('[data-act="retry-teams"]')) { renderFavTeams(); return; }
   if (e.target.closest('[data-act="retry-groups"]')) { delete groupsByLeague[panelLeague]; renderFavGroups(); return; }
   const favLeague = e.target.closest('[data-favleague]');
-  if (favLeague) { panelQuery = ''; showPanelView('favgroups', favLeague.dataset.favleague); return; }
+  if (favLeague) {
+    const lg = favLeague.dataset.favleague;
+    panelQuery = '';
+    showPanelView(LEAGUES[lg].format === 'leaderboard' ? 'favplayers' : 'favgroups', lg);
+    return;
+  }
   const favGroup = e.target.closest('[data-favgroup]');
   if (favGroup) {
     const g = (groupsByLeague[panelLeague] || []).find(x => x.id === favGroup.dataset.favgroup);
@@ -1526,6 +1728,10 @@ function renderLegend() {
               beyond. Reach runs from about ${L.reach.floor.toFixed(0)} points up to
               ${L.reach.cap.toFixed(0)}, tapering at the end to roughly
               ${L.reach.perMin.toFixed(1)} per minute left`;
+    } else if (t.rule === 'strokes') {
+      rule = `how many strokes separate the leader from second place \u2014 Tier 1 is within
+              ${t.unit}, and every tier after that is another ${t.unit}. Only first against
+              second counts: what matters is who wins the tournament`;
     } else if (t.rule === 'tie') {
       rule = `Tier 1 is a level game, Tier 2 a one-${L.unitName} lead, Tier 3 two, and so on`;
     } else {
@@ -1571,12 +1777,27 @@ function renderLegend() {
  * only states change. Build this early: almost all UI testing goes through it.
  */
 function applyDemo(list) {
-  const out = list.map(g => ({ ...g, home: { ...g.home }, away: { ...g.away } }));
+  const out = list.map(g => isBoard(g)
+    ? { ...g, players: g.players.map(p => ({ ...p })) }
+    : { ...g, home: { ...g.home }, away: { ...g.away } });
   const byLeague = {};
   for (const g of out) (byLeague[g.league] = byLeague[g.league] || []).push(g);
 
   for (const [lg, all] of Object.entries(byLeague)) {
     const L = LEAGUES[lg];
+    // Golf: put the tournament into a live round partway through the back nine, so the card
+    // and the tier can be seen on a day with no golf on.
+    if (L.format === 'leaderboard') {
+      all.forEach((g, i) => {
+        g.state = 'in';
+        g.statusName = 'STATUS_IN_PROGRESS';
+        g.round = 4;
+        g.thru = [12, 15, 9][i % 3];
+        g.holesLeft = (L.holes || 18) - g.thru;
+        g.players.forEach((p, k) => { p.round = 4; p.thru = Math.min(18, g.thru + (k % 4)); });
+      });
+      continue;
+    }
     const pre = all.filter(g => g.state === 'pre');
     // Margins chosen to land in a spread of tiers for whatever scheme this league uses.
     const unit = L.tier.rule === 'reach' ? 3 : (L.tier.unit || 1);
@@ -1686,6 +1907,14 @@ if (DEMO_SHUFFLE) {
 /* ---------- wiring ---------- */
 els.refreshBtn.addEventListener('click', refresh);
 byId('board').addEventListener('click', e => {
+  const exp = e.target.closest('[data-expand]');
+  if (exp) {
+    const id = exp.dataset.expand;
+    if (expanded.has(id)) expanded.delete(id); else expanded.add(id);
+    suppressNextSlide = true;        // the card changes height; do not animate that as a move
+    render();
+    return;
+  }
   const star = e.target.closest('.star');
   if (star) toggleFavorite(star.closest('.card').dataset.id);
 });

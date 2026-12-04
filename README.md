@@ -39,8 +39,8 @@ feed has to be droppable in without touching the rules. If you are about to type
 
 ## What it does
 
-**Eleven leagues**: NFL, college football, NBA, men's and women's college basketball, WNBA, NHL,
-MLB, MLS, the Premier League and the Champions League. Settings controls which ones exist in the
+**Fourteen leagues**: NFL, college football, NBA, men's and women's college basketball, WNBA,
+NHL, MLB, MLS, the Premier League, the Champions League, and the PGA, LPGA and DP World tours. Settings controls which ones exist in the
 app at all; the league dropdown picks between the ones you kept, with a **Combine Selected
 Leagues** checkbox that turns it into a multi-select and renders one shared board.
 
@@ -64,6 +64,24 @@ two of soccer about two, so game-clock time cannot order a board that mixes spor
 There is **no per-league prominence weight**, by decision. A band-1 Tuesday G League game outranks
 a band-2 Monday night NFL game, deliberately — the claim is "the most interesting game on, whatever
 sport it is", not a popularity ranking.
+
+**Golf is a leaderboard, not a matchup**, so a tournament is one card carrying the top of the
+board: three players on a combined board, ten when golf has the board to itself, plus a row for
+any favourite who did not make that cut, and a button for the full field. One scoreboard call
+returns the entire field with every hole already played, so none of that costs a second request.
+Favourites in golf are players rather than teams, and starring one stars the tournament they
+are in.
+
+A golf tier is how many strokes separate first from second — Tier 1 is within two, and every
+tier after that is another two. Only the lead matters, because people care who wins the thing.
+That puts golf in Tier 1 about 82% of the time, measured over every hole of 68 completed 2026
+events, and that is deliberate: a tournament is **one card**, not a sport full of them, so it
+crowds nothing out. The flood argument that applies to soccer does not apply here. Don't
+"fix" it; see `upset-alert/notes/QBB-golf-design.md` for the measurements.
+
+The cross-sport sort does the rest. `broadcastMinutes` for golf is one day's coverage, so on
+Thursday a tournament has hours left and sits at the bottom of its tier, while on Sunday's back
+nine it has about one and rises to the top.
 
 **Only televised games.** Settings → TV & Streaming has a master switch and a list of
 services — broadcast, cable, conference networks, regional sports, ESPN+, Peacock, Paramount+,
@@ -112,7 +130,13 @@ on is not a neutral choice. Don't "improve" these; see `upset-alert/notes/QBB-BU
   league's odds payload.
 - **Reach constants for the NBA, NCAAW, WNBA and G League.** The ones in `leagues.js` are derived
   from measured margin volatility, not calibrated. NCAAM's are the real thing.
-- **Golf, tennis, the Olympics** and the rest of the catalog. ESPN serves no Olympics data at all.
+- **Match play** — the Ryder Cup, Presidents Cup, Solheim and the match-play events. Holes up,
+  not strokes, so a different tier rule for a handful of weeks a year.
+- **Tennis, the Olympics** and the rest of the catalog. ESPN serves no Olympics data at all.
+- **A ranked golf player list.** ESPN's golf standings endpoint returns `children: []` in every
+  season tried, so there is no FedExCup to read. The favourite-player picker builds its pool out
+  of the tournament fields the app has already loaded instead, newest first. It is empty until
+  you have opened a golf league once.
 - **Real-time-to-game-time ratios.** `broadcastMinutes` is measured only for college basketball
   (122 real minutes for 40 of play); the rest are estimates, and the combined sort leans on them.
 

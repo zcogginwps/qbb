@@ -197,7 +197,102 @@ const ESPN = (() => {
     };
   }
 
+  /* ---------- golf ----------
+   * A tournament is one "game" whose competitors are players, so this returns a different
+   * shape: `players` instead of home/away. One scoreboard call carries the ENTIRE field with
+   * every hole of every round already played, so the leaderboard needs no second request.
+   *
+   * Three things ESPN does NOT give you here, all verified 2026-12-03:
+   *
+   *  - There is no `thru` field anywhere. A round in progress simply has fewer than 18
+   *    entries in its hole array, so thru is that array's length. A round not yet started is
+   *    present but empty: {"period": 2}.
+   *  - `competitors[].statistics` is empty on every golf payload we have seen. Do not use it.
+   *  - The standings endpoint returns `children: []` for golf in every season tried, so
+   *    there is no FedExCup list to build a player picker from. app.js accumulates players
+   *    out of the fields themselves instead.
+   *
+   * The event status and the COMPETITION status mean different things and both are needed.
+   * The event is "in" for all four days; the competition is only "in" while a round is
+   * actually being played, and reads "post" with detail "Round 1 - Play Complete" overnight.
+   * Live-ness on the board follows the competition, so a tournament between rounds does not
+   * sit in Live with nothing happening.
+   */
+  function toPar(v) {
+    const t = String(v == null ? '' : v).trim();
+    if (!t) return null;
+    if (/^(E|EVEN)$/i.test(t)) return 0;
+    const n = Number(t.replace('+', ''));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function parsePlayer(c) {
+    const a = c.athlete || {};
+    const rounds = c.linescores || [];
+    // The last round with any holes in it is the one being played (or the last completed).
+    // A FINISHED tournament drops the per-hole arrays entirely and keeps only each round's
+    // total, so fall back to the last round carrying a score, thru 18.
+    let round = 0, thru = 0;
+    rounds.forEach((r, i) => {
+      const n = (r.linescores || []).length;
+      if (n) { round = i + 1; thru = n; }
+      else if (r.displayValue != null && round < i + 1) { round = i + 1; thru = 18; }
+    });
+    const st = ((c.status || {}).type || {});
+    return {
+      id: String(c.id || a.id || a.displayName || ''),
+      name: a.shortName || a.displayName || '',
+      full: a.displayName || '',
+      flag: ((a.flag || {}).href) || '',
+      score: toPar(c.score),                       // to par for the tournament, null if none
+      today: toPar((rounds[round - 1] || {}).displayValue),
+      pos: Number(c.order) || 0,
+      round, thru,
+      // "MC", "WD", "DQ" arrive as a status description when ESPN sets one.
+      note: /cut|withdraw|disqualif/i.test(st.description || '')
+        ? (st.description || '').slice(0, 2).toUpperCase() : '',
+    };
+  }
+
+  function parseTournament(L, ev) {
+    const comp = (ev.competitions || [])[0];
+    if (!comp) return null;
+    const players = (comp.competitors || []).map(parsePlayer)
+      .filter(p => p.id && p.score !== null)
+      .sort((a, b) => (a.pos || 999) - (b.pos || 999) || a.score - b.score);
+    const evState = ((ev.status || {}).type || {}).state || 'pre';
+    const compType = (comp.status || {}).type || {};
+    const state = compType.state === 'in' ? 'in' : evState === 'post' ? 'post' : 'pre';
+
+    // Holes left TODAY, which is what the combined sort needs: the last group on the course
+    // decides when coverage ends, so it is the smallest `thru` among players still going.
+    const onCourse = players.filter(p => !p.note && p.round);
+    const minThru = onCourse.length ? Math.min(...onCourse.map(p => p.thru)) : 0;
+
+    return {
+      id: String(ev.id),
+      compId: String(comp.id || ev.id),
+      league: L.key,
+      format: 'leaderboard',
+      date: new Date(ev.date),
+      endDate: ev.endDate ? new Date(ev.endDate) : null,
+      state,
+      statusName: compType.name || '',
+      statusDetail: compType.detail || compType.shortDetail || '',
+      round: Math.max(1, ...players.map(p => p.round), 1),
+      thru: minThru,
+      holesLeft: state === 'in' ? Math.max(0, (L.holes || 18) - minThru) : 0,
+      name: ev.shortName || ev.name || '',
+      fullName: ev.name || '',
+      players,
+      tv: parseBroadcast(comp),
+      networks: parseNetworks(comp),
+      note: '',
+    };
+  }
+
   function parseEvent(L, ev, spreadCache) {
+    if (L.format === 'leaderboard') return parseTournament(L, ev);
     const comp = (ev.competitions || [])[0];
     if (!comp) return null;
     const competitors = comp.competitors || [];
@@ -314,6 +409,25 @@ const ESPN = (() => {
                week: (data.week || {}).number || null,
                seasontype: ((league.season || {}).type || {}).type || 2 };
     }
+    // Golf's calendar is a list of TOURNAMENTS, not days: objects with a label and a
+    // start/end date rather than ISO strings. Expand each into the days it covers so the
+    // date picker still works when only golf is on the board.
+    if (L.calendar === 'event') {
+      const dates = [], events = [];
+      for (const c of cal) {
+        if (!c || !c.startDate) continue;
+        events.push({ id: String(c.id || ''), label: c.label || '',
+                      start: c.startDate, end: c.endDate || c.startDate });
+        const a = new Date(c.startDate), b = new Date(c.endDate || c.startDate);
+        for (let t = new Date(a); t <= b; t.setDate(t.getDate() + 1)) {
+          const y = t.getFullYear(), m = String(t.getMonth() + 1).padStart(2, '0');
+          const dd = String(t.getDate()).padStart(2, '0');
+          const key = `${y}${m}${dd}`;
+          if (!dates.includes(key)) dates.push(key);
+        }
+      }
+      return { dates, events, served: null };
+    }
     const dates = [];
     for (const iso of cal) {
       const d = String(iso).slice(0, 10).replace(/-/g, '');
@@ -328,6 +442,7 @@ const ESPN = (() => {
 
   return {
     scoreboardUrl, oddsUrl, standingsUrl,
+    toPar,
     parseEvent, parseOdds, pickOddsItem, parseCalendar, networkPackage,
     fetchGroups, fetchJson, impliedProb,
   };
