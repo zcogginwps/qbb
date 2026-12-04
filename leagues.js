@@ -271,7 +271,7 @@ LEAGUES.pga  = { ...GOLF, label: 'PGA Tour', short: 'PGA', slug: 'pga' };
 LEAGUES.lpga = { ...GOLF, label: 'LPGA', short: 'LPGA', slug: 'lpga' };
 // ESPN still calls the DP World Tour "eur". Korn Ferry is 'ntw'; 'web.com' is a dead slug
 // that 400s, in case anyone is tempted by the old name.
-LEAGUES.dpwt = { ...GOLF, label: 'DP World Tour', short: 'DPWT', slug: 'eur' };
+LEAGUES.dpwt = { ...GOLF, label: 'DP World Tour', short: 'DP World', slug: 'eur' };
 
 const LEAGUE_ORDER = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'mlb', 'mls', 'epl', 'ucl',
                       'pga', 'lpga', 'dpwt'];

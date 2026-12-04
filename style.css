@@ -239,20 +239,29 @@ select {
   grid-column: 1 / -1; margin-top: 8px; display: flex; flex-direction: column; gap: 1px;
 }
 .plr {
-  display: grid; grid-template-columns: 26px 18px minmax(0, 1fr) auto 34px;
-  align-items: center; gap: 8px; font-size: 13.5px; padding: 2px 0;
+  display: grid; grid-template-columns: 28px 20px minmax(0, 1fr) auto 32px 28px;
+  align-items: center; gap: 9px; font-size: 15px; padding: 4px 0;
 }
-.plr .ppos { color: var(--muted); font-size: 11.5px; font-weight: 700; text-align: right; }
-.plr .pflag { width: 18px; height: 12px; object-fit: cover; border-radius: 2px; }
+.plr .ppos { color: var(--muted); font-size: 12.5px; font-weight: 700; text-align: right; }
+.plr .pflag { width: 20px; height: 14px; object-fit: cover; border-radius: 2px; }
 .plr .pname {
   color: var(--text); font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.plr .pscore { font-weight: 800; font-variant-numeric: tabular-nums; }
+.plr .pscore { font-weight: 800; font-size: 15.5px; font-variant-numeric: tabular-nums; }
 .plr .pscore.under { color: var(--accent); }
 .plr .pthru {
-  color: var(--muted); font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums;
+  color: var(--muted); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums;
 }
+/* One star per player. Following a golfer puts their row on the card; it deliberately does
+   NOT star the tournament, which is what the star in the card's corner is for. */
+.plr .pstar {
+  background: none; border: 0; padding: 2px; line-height: 0; cursor: pointer;
+  color: var(--muted); opacity: .45; -webkit-tap-highlight-color: transparent;
+}
+.plr .pstar svg { width: 17px; height: 17px; fill: currentColor; display: block; }
+.plr .pstar.on { color: var(--accent); opacity: 1; }
+.plr .pstar:hover { opacity: .85; }
 /* A favourite shown below the top of the leaderboard: separated, so it reads as an addition
    rather than as part of the top three. */
 .plr.extra { border-top: 1px dashed var(--line); margin-top: 3px; padding-top: 5px; }

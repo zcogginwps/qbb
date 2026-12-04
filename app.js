@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -82,11 +82,11 @@ function activeLeagues() {
 // Whether a game belongs on the board at all.
 function gameVisible(g) {
   if (!passesTv(g)) return false;
-  if (favoritesView()) return isFavoriteGame(g);
+  if (favoritesView()) return hasFavorite(g);
   if (combine) {
     // A favourite always shows when Favorites is checked, even if that league's own
     // conference chips would have filtered it out — the point is to never miss your team.
-    if (multi.has(FAVES) && isFavoriteGame(g)) return true;
+    if (multi.has(FAVES) && hasFavorite(g)) return true;
     if (!multi.size) return passesFilters(g);
     return multi.has(g.league) && passesFilters(g);
   }
@@ -111,13 +111,22 @@ for (const lg of LEAGUE_ORDER) {
 }
 const favTeamIds = lg => new Set((favTeams[lg] || []).map(t => t.id));
 function isTeamFavorite(g) {
+  // Deliberately NOT true for golf. Following a player should put their row on the card, not
+  // pin the whole tournament to the top of the board -- you can follow four golfers in one
+  // field and that says nothing about whether the tournament is worth watching. Starring the
+  // tournament itself is still available, as the star in its corner.
+  if (isBoard(g)) return false;
   const ids = favTeamIds(g.league);
-  // In golf the favourites are players, so a tournament counts as yours when anyone you
-  // follow is in the field. That is also what puts their row on the card below the top three.
-  if (isBoard(g)) return (g.players || []).some(p => ids.has(p.id));
   return ids.has(g.home.id) || ids.has(g.away.id);
 }
 const favPlayersIn = g => (g.players || []).filter(p => favTeamIds(g.league).has(p.id));
+
+// Whether this card has anything of yours on it at all — a starred tournament OR a player you
+// follow. Drives what the Favorites view shows and what the TV filter lets through, neither of
+// which should miss your golfer; ordering uses isFavoriteGame and so stays untouched.
+function hasFavorite(g) {
+  return isFavoriteGame(g) || (isBoard(g) && favPlayersIn(g).length > 0);
+}
 
 /* The pool the favourite-player picker chooses from.
  *
@@ -199,7 +208,7 @@ function saveTv() {
 }
 function passesTv(g) {
   if (!tvOnly) return true;
-  if (tvFavOverride && isFavoriteGame(g)) return true;
+  if (tvFavOverride && hasFavorite(g)) return true;
   const nets = g.networks || [];
   if (!nets.length) return false;
   return nets.some(nm => tvPkgs.has(ESPN.networkPackage(nm)));
@@ -1011,10 +1020,24 @@ function thruText(g, p) {
   return p.thru >= (L_OF(g).holes || 18) ? 'F' : `${p.thru}`;
 }
 
-// The rows this card shows: the top N, then any favourites who missed that cut.
+/* The rows this card shows: the top N, extended through anyone TIED with the last of them,
+ * then any favourites below that.
+ *
+ * Extending through the tie is the point. Cutting at exactly three would show Burns at T3 and
+ * drop Scheffler on the same score, which reads as Scheffler being worse than he is. But the
+ * extension stops at that score — three players at 1, T2, T2 is a full card, and third place
+ * on a different score does not get pulled in behind them.
+ */
 function boardRows(g, limit) {
   const ps = g.players || [];
-  const top = ps.slice(0, limit);
+  let top;
+  if (ps.length <= limit) {
+    top = ps.slice();
+  } else {
+    const cut = ps[limit - 1].score;
+    top = typeof cut === 'number' ? ps.filter(p => typeof p.score === 'number' && p.score <= cut)
+                                  : ps.slice(0, limit);
+  }
   const shown = new Set(top.map(p => p.id));
   const extra = favPlayersIn(g).filter(p => !shown.has(p.id));
   return [...top.map(p => ({ p, fav: false })), ...extra.map(p => ({ p, fav: true }))];
@@ -1030,6 +1053,8 @@ function playerRow(g, p, isFav, starred) {
     <span class="pname" title="${esc(p.full)}">${esc(p.name || p.full)}</span>
     <span class="pscore${typeof p.score === 'number' && p.score < 0 ? ' under' : ''}">${esc(parText(p.score))}</span>
     <span class="pthru">${esc(thruText(g, p))}</span>
+    <button class="pstar${starred ? ' on' : ''}" data-player="${esc(p.id)}" data-lg="${esc(g.league)}"
+      aria-pressed="${starred}" aria-label="${starred ? 'Unfollow' : 'Follow'} ${esc(p.full)}">${STAR_SVG}</button>
   </div>`;
 }
 
@@ -1038,9 +1063,12 @@ function golfStatusHtml(g) {
   if (g.state === 'in') {
     return `<span class="q">R${g.round}</span><span class="clock">thru ${g.thru}</span>`;
   }
-  // Between rounds the event is still running but nothing is on. Before it starts, the date.
+  // A tournament that has started but has no round being played. It is NOT upcoming -- it is
+  // three days underway -- so say so plainly, because the section heading above it says
+  // Upcoming and cannot know the difference. It stays out of Live on purpose: nothing is on,
+  // and the board's job is telling you what to turn on.
   if (g.round && g.thru) {
-    return `<span class="q">R${g.round} done</span><span class="day">R${g.round + 1} next</span>`;
+    return `<span class="q">Between rounds</span><span class="day">R${g.round} done \u00b7 R${g.round + 1} next</span>`;
   }
   const { time, day } = fmtTipoff(g.date);
   return `<span class="q">${esc(time)}</span>${day ? `<span class="day">${esc(day)}</span>` : ''}`;
@@ -1638,7 +1666,11 @@ function toggleFavTeam(lg, id) {
   if (list.some(t => t.id === id)) {
     favTeams[lg] = list.filter(t => t.id !== id);
   } else {
-    const t = panelTeams.find(x => x.id === id) || list.find(x => x.id === id);
+    // panelTeams is only filled by the Settings picker, so a star tapped on a card has to
+    // find the player in the loaded field or in the accumulated pool.
+    const pool = (playerPool[lg] || []).find(x => x.id === id);
+    const t = panelTeams.find(x => x.id === id) || list.find(x => x.id === id)
+      || (pool && { id: pool.id, name: pool.name, full: pool.full, abbr: pool.name, logo: pool.flag, conf: '' });
     if (!t) return;
     favTeams[lg] = [...list, { id: t.id, name: t.name, full: t.full, abbr: t.abbr, logo: t.logo, conf: t.conf || '' }];
   }
@@ -1915,6 +1947,10 @@ byId('board').addEventListener('click', e => {
     render();
     return;
   }
+  // Before the card star, which is a different thing: this follows a player, the other stars
+  // the whole tournament.
+  const pstar = e.target.closest('[data-player]');
+  if (pstar) { toggleFavTeam(pstar.dataset.lg, pstar.dataset.player); return; }
   const star = e.target.closest('.star');
   if (star) toggleFavorite(star.closest('.card').dataset.id);
 });

@@ -67,10 +67,19 @@ sport it is", not a popularity ranking.
 
 **Golf is a leaderboard, not a matchup**, so a tournament is one card carrying the top of the
 board: three players on a combined board, ten when golf has the board to itself, plus a row for
-any favourite who did not make that cut, and a button for the full field. One scoreboard call
-returns the entire field with every hole already played, so none of that costs a second request.
-Favourites in golf are players rather than teams, and starring one stars the tournament they
-are in.
+any favourite who did not make that cut, and a button for the full field. That cut extends
+through anyone **tied with the last player shown** — cutting at exactly three would list Burns
+at T3 and drop Scheffler on the same score — but it stops at that score, so three players at
+1, T2, T2 is a full card and third place does not get pulled in behind them.
+
+Every row has its own star. Following a golfer puts their row on the card and highlights them;
+it deliberately does **not** star the tournament, because you can follow four players in one
+field and that says nothing about whether it is worth watching. Starring the tournament itself
+is still there, in the card's corner, and that is what pins it to the top. One scoreboard call
+returns the entire field with every hole already played, so none of this costs a second request.
+
+A tournament that has started but has no round being played reads **Between rounds**, and stays
+out of Live on purpose: nothing is on, and the board's job is telling you what to turn on.
 
 A golf tier is how many strokes separate first from second — Tier 1 is within two, and every
 tier after that is another two. Only the lead matters, because people care who wins the thing.
