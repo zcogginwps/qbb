@@ -7,8 +7,8 @@
  * Everything in here was verified against live ESPN responses on 2026-12-01/02. The
  * standings group ids are real and were read off each league's own standings tree, but the
  * app does NOT depend on them: filter chips are built at runtime from that tree (see
- * espn.js), so an id changing upstream costs a label, not a crash. `majors` is the one
- * place ids are used, to pick which conferences get their own chip.
+ * espn.js), so an id changing upstream costs a label, not a crash. `collegeGroups.own` is
+ * the one place ids are used, to pick which conferences get their own chip.
  */
 
 /* ---------- tier scheme ----------
@@ -65,11 +65,13 @@ const LEAGUES = {
     tier: { rule: 'one-score', unit: 8, bands: 6, bottomSlot: 6 },
     unitName: 'score', unitDiv: 8, demoBase: 20,
     hasRankings: false, pricing: 'spread',
-    majors: null,                 // 8 divisions is a sane number of chips: show them all
+    collegeGroups: null,                 // 8 divisions is a sane number of chips: show them all
   },
   ncaaf: {
     label: 'College Football', short: 'NCAAF', sport: 'football', slug: 'college-football',
-    groups: 80,                   // FBS
+    // 90 is FBS and FCS in ONE request (verified: 80 gave 53 games on 2026-11-28, 81 gave 9,
+    // and 90 gave 62). FCS is filtered off by default — see collegeGroups.extra.
+    groups: 90,
     calendar: 'week',
     clock: 'down', regPeriods: 4, periodSeconds: 900, periodNames: ['1st', '2nd', '3rd', '4th'],
     breakAfter: 2, breakLabel: 'Half',
@@ -79,7 +81,16 @@ const LEAGUES = {
     unitName: 'score', unitDiv: 8, demoBase: 20,
     hasRankings: true, pricing: 'spread',
     standingsParam: 'group=80',
-    majors: null,                 // 12 FBS conferences fits two rows
+    collegeGroups: {
+      // Own chip: the Power 4 plus Independents, which is really Notre Dame and should not
+      // be buried in a Group of 5 bucket.
+      own: ['8', '5', '4', '1', '18'],   // SEC, Big Ten, Big 12, ACC, FBS Independents
+      rest: { id: 'g5', label: 'Group of 5' },
+      // A second standings tree, fetched once and cached, so FCS teams are recognised rather
+      // than falling through to Non-D1.
+      extra: [{ id: 'fcs', label: 'FCS', param: 'group=81', defaultOff: true }],
+      unknown: { id: 'nond1', label: 'Non-D1' },
+    },
   },
 
   // ---------------- basketball ----------------
@@ -94,7 +105,7 @@ const LEAGUES = {
     reach: reachFor(16.07, 48, 228),
     unitName: 'poss', unitDiv: 3, demoBase: 95,
     hasRankings: false, pricing: 'spread',
-    majors: null,                 // 6 divisions
+    collegeGroups: null,                 // 6 divisions
   },
   ncaam: {
     label: "Men's College Basketball", short: 'NCAAM',
@@ -109,10 +120,16 @@ const LEAGUES = {
     unitName: 'poss', unitDiv: 3, demoBase: 62,
     hasRankings: true, pricing: 'spread',
     standingsParam: 'group=50',
-    // 32 conferences is far too many chips. These five get their own; the rest roll into
-    // "Other", so no D1 game is ever unfilterable. Basketball conference ids - they do NOT
-    // match football's (8 is the Big 12 here and the SEC there).
-    majors: ['23', '7', '8', '2', '4'],
+    // 32 conferences is far too many chips. These five get their own and the rest roll into
+    // Mid-Major. Basketball conference ids - they do NOT match football's (8 is the Big 12
+    // here and the SEC there).
+    collegeGroups: {
+      own: ['23', '7', '8', '2', '4'],   // SEC, Big Ten, Big 12, ACC, Big East
+      rest: { id: 'mid', label: 'Mid-Major' },
+      // The D1 feed carries non-D1 opponents (8 of them on 2026-12-02: Haskell, Piedmont,
+      // Penn State Scranton...). They are in no D1 standings tree, so they land here.
+      unknown: { id: 'nond1', label: 'Non-D1' },
+    },
   },
   ncaaw: {
     label: "Women's College Basketball", short: 'NCAAW',
@@ -128,7 +145,11 @@ const LEAGUES = {
     hasRankings: true, pricing: 'none',   // only ~13% of games are priced
     standingsParam: 'group=50',
     // Verified: the women's conference ids are identical to the men's.
-    majors: ['23', '7', '8', '2', '4'],
+    collegeGroups: {
+      own: ['23', '7', '8', '2', '4'],
+      rest: { id: 'mid', label: 'Mid-Major' },
+      unknown: { id: 'nond1', label: 'Non-D1' },
+    },
   },
   wnba: {
     label: 'WNBA', short: 'WNBA', sport: 'basketball', slug: 'wnba', groups: null,
@@ -141,7 +162,7 @@ const LEAGUES = {
     reach: reachFor(13.81, 40, 172),
     unitName: 'poss', unitDiv: 3, demoBase: 70,
     hasRankings: false, pricing: 'spread',
-    majors: null,                 // 2 conferences
+    collegeGroups: null,                 // 2 conferences
   },
 
   // ---------------- hockey ----------------
@@ -158,7 +179,7 @@ const LEAGUES = {
     // `spread` here is a FIXED +/-1.5 puck line, not a real point spread, so it is never
     // shown or sorted on. The moneyline is what carries who is favoured - see espn.js.
     pricing: 'moneyline',
-    majors: null,                 // 4 divisions
+    collegeGroups: null,                 // 4 divisions
   },
 
   // ---------------- baseball ----------------
@@ -172,7 +193,7 @@ const LEAGUES = {
     tier: { rule: 'one-score', unit: 2, bands: 6, bottomSlot: 6 },
     unitName: 'run', unitDiv: 1, demoBase: 3,
     hasRankings: false, pricing: 'moneyline',   // `spread` is a fixed +/-1.5 run line
-    majors: null,                 // 6 divisions
+    collegeGroups: null,                 // 6 divisions
   },
 
   // ---------------- soccer ----------------
@@ -184,7 +205,7 @@ const LEAGUES = {
     tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
     unitName: 'goal', unitDiv: 1, demoBase: 1,
     hasRankings: false, pricing: 'moneyline',   // `spread` is a coarse goal line
-    majors: null,                 // 2 conferences
+    collegeGroups: null,                 // 2 conferences
   },
   epl: {
     label: 'Premier League', short: 'EPL', sport: 'soccer', slug: 'eng.1', groups: null,
@@ -194,7 +215,7 @@ const LEAGUES = {
     tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
     unitName: 'goal', unitDiv: 1, demoBase: 1,
     hasRankings: false, pricing: 'moneyline',
-    majors: null,                 // one flat table: the chips are hidden for this league
+    collegeGroups: null,                 // one flat table: the chips are hidden for this league
   },
   ucl: {
     label: 'Champions League', short: 'UCL', sport: 'soccer', slug: 'uefa.champions', groups: null,
@@ -204,7 +225,7 @@ const LEAGUES = {
     tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
     unitName: 'goal', unitDiv: 1, demoBase: 1,
     hasRankings: false, pricing: 'moneyline',
-    majors: null,
+    collegeGroups: null,
   },
 };
 
@@ -257,3 +278,49 @@ function shortGroupName(name) {
     .replace(/ (Conference|Division|League)$/, '')
     .replace(/^\d{4}-\d{2} /, '');
 }
+
+/* ---------- sports ----------
+ * The legend and the combined board group by SPORT rather than by league: every league of a
+ * sport shares a tier rule, so listing eleven leagues was eleven ways of saying five things.
+ */
+const SPORTS = {
+  football:   { label: 'Football',   icon: '🏈' },
+  basketball: { label: 'Basketball', icon: '🏀' },
+  hockey:     { label: 'Hockey',     icon: '🏒' },
+  baseball:   { label: 'Baseball',   icon: '⚾' },
+  soccer:     { label: 'Soccer',     icon: '⚽' },
+};
+const sportOf = key => SPORTS[(LEAGUES[key] || {}).sport] || { label: '', icon: '' };
+
+/* ---------- television ----------
+ * What the user can own. A game is "televised for you" when at least one of the networks
+ * ESPN lists for it falls in a package you have checked.
+ *
+ * These buckets come from a survey of every network string ESPN returned across all eleven
+ * leagues (2,500+ games, 193 distinct strings, 2026-12-03). They are necessarily approximate:
+ * ESPN's strings are free text, regional sports networks alone account for dozens of them,
+ * and new ones appear. A string that matches nothing lands in `other`, so an unrecognised
+ * network can never silently hide a game you could actually watch.
+ *
+ * `on` is what a new user starts with: ordinary television, so switching the filter on does
+ * something sensible before you have told it anything about yourself.
+ */
+const TV_PACKAGES = [
+  { key: 'broadcast', label: 'Broadcast TV',        sub: 'ABC, CBS, NBC, Fox, CW',               on: true },
+  { key: 'cable',     label: 'Cable sports',        sub: 'ESPN, ESPN2, FS1, TNT, USA, CBSSN',    on: true },
+  { key: 'confnet',   label: 'Conference networks', sub: 'Big Ten Network, SEC Network, ACCN',   on: true },
+  { key: 'rsn',       label: 'Regional sports',     sub: 'NESN, SNY, MASN, Marquee, MSG',        on: true },
+  { key: 'espnplus',  label: 'ESPN+',               sub: 'also SECN+, ACCNX, B1G+, MW+',         on: false },
+  { key: 'peacock',   label: 'Peacock',             sub: 'Premier League, some NFL and WNBA',    on: false },
+  { key: 'paramount', label: 'Paramount+',          sub: 'Champions League, some NFL',           on: false },
+  { key: 'prime',     label: 'Prime Video',         sub: 'Thursday night NFL, some NBA and NHL', on: false },
+  { key: 'appletv',   label: 'Apple TV',            sub: 'essentially every MLS match',          on: false },
+  { key: 'netflix',   label: 'Netflix',             sub: 'occasional NFL',                       on: false },
+  { key: 'max',       label: 'HBO Max',             sub: 'some NHL and NBA',                     on: false },
+  { key: 'disney',    label: 'Disney+',             sub: 'simulcasts of ESPN games',             on: false },
+  { key: 'sunday',    label: 'NFL Sunday Ticket',   sub: 'out-of-market Sunday NFL',             on: false },
+  { key: 'leaguepass',label: 'League passes',       sub: 'NBA League Pass, MLB.TV, NHL, WNBA',   on: false },
+  { key: 'teamapp',   label: 'Team apps & direct',  sub: 'Twins.TV, Bucks App, Victory+',        on: false },
+  { key: 'other',     label: 'Other streaming',     sub: 'FloSports, YouTube, DAZN, BallerTV',   on: false },
+];
+const TV_DEFAULT = TV_PACKAGES.filter(p => p.on).map(p => p.key);

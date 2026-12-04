@@ -41,9 +41,9 @@ const ESPN = (() => {
   // level=3 returns conference -> division -> teams. Pro teams carry no `conferenceId` at
   // all, so this tree is the only way to know which division a team is in — and it works
   // uniformly for college too, which means one code path for every league.
-  function standingsUrl(L) {
-    const extra = L.standingsParam ? `&${L.standingsParam}` : '';
-    return `${WEB}/${L.sport}/${L.slug}/standings?level=3${extra}`;
+  function standingsUrl(L, paramOverride) {
+    const p = paramOverride || L.standingsParam;
+    return `${WEB}/${L.sport}/${L.slug}/standings?level=3${p ? `&${p}` : ''}`;
   }
 
   /* ---------- odds ----------
@@ -120,12 +120,60 @@ const ESPN = (() => {
     };
   }
 
+  // Every network ESPN lists for a game, from all three places it hides them. Some entries
+  // are themselves a pair ("Peacock/NBCSN", "ESPN Unlmtd/MLB.TV"), so they are split too.
+  function parseNetworks(comp) {
+    const out = new Set();
+    const add = v => String(v || '').split('/').map(s => s.trim()).filter(Boolean).forEach(s => out.add(s));
+    add(comp.broadcast);
+    for (const b of comp.broadcasts || []) for (const n of b.names || []) add(n);
+    for (const g of comp.geoBroadcasts || []) {
+      const m = g.media || {};
+      if (m.shortName) add(m.shortName);
+    }
+    return [...out];
+  }
+
   function parseBroadcast(comp) {
     if (comp.broadcast) return comp.broadcast;
     const names = (comp.broadcasts || []).flatMap(b => b.names || []);
     if (names.length) return names.join('/');
     const geo = (comp.geoBroadcasts || []).find(g => g.media && g.media.shortName);
     return geo ? geo.media.shortName : '';
+  }
+
+  /* Which subscription a network string belongs to. Rules are ordered: the first match wins,
+   * so the specific cases (SECN+ is ESPN+, not the SEC Network) come before the general ones.
+   * Built from a survey of 193 distinct strings across all eleven leagues on 2026-12-03.
+   * Anything unmatched falls to 'other' rather than being dropped. */
+  const NETWORK_RULES = [
+    [/sunday ticket/i,                                                    'sunday'],
+    [/league pass|^MLB\.TV|NHL\.TV|power play|^NBA TV$|^MLB Net|^NHL Net/i, 'leaguepass'],
+    [/ESPN\+|ESPN ?Unlmtd|^ESPN3|SECN\+|ACCNX|ACCN Extra|B1G\+|MW\+|ESPNU\+|Big Ten Plus/i, 'espnplus'],
+    [/peacock/i,                                                          'peacock'],
+    [/paramount/i,                                                        'paramount'],
+    [/prime video|^amazon/i,                                              'prime'],
+    [/apple tv|MLS Season Pass/i,                                         'appletv'],
+    [/netflix/i,                                                          'netflix'],
+    [/^max$|hbo/i,                                                        'max'],
+    [/disney\+/i,                                                         'disney'],
+    [/^BTN$|B1G Network|SEC Network|ACC Network|Pac-12 Net|Big Ten Network/i, 'confnet'],
+    // Regional sports networks come BEFORE the broadcast rule: "NBC Sports Bay Area" is an
+    // RSN, not NBC, and matching on the leading "NBC" would have put it on broadcast TV.
+    // The bare team codes (CBJNHL, CARNHL, MINNHL) are NHL regional feeds.
+    [/NBC Sports|NESN|SNY|MASN|Marquee|SportsNet|Spectrum|^MSG|MNMT|CHSN|Space City|Scripps|Bally|FanDuel Sports|^YES$|Midco|Altitude|ROOT|SNLA|Monumental|^DAZN|NHL$|^DSN$|^ABTV$/i, 'rsn'],
+    // Team-run direct services and apps.
+    [/\.TV$|\.com$|\bApp$|Vision$|\+ ?[A-Z]{2,3}$|^Twins|^Cardinals|^Reds|^Marlins|^Padres|^Rockies|^Angels|^Rays|^Mariners|^Royals|^Tigers|^Nationals|^DBACKS|Jazz\+|Mammoth\+|Victory\+|MavsTV|Merc\+|Liberty Live/i, 'teamapp'],
+    // Local over-the-air affiliates: call signs with or without a suffix (KJZZ-TV, KUNP 16,
+    // KTVD-TV (My20)), plus station brand names. Anyone with an antenna gets these.
+    [/^[KW][A-Z]{2,4}\b|-TV\b|News First$|Family \d|^Vegas \d|^Utah \d/,  'broadcast'],
+    [/^(ABC|CBS|NBC|FOX|Fox|CW|Telemundo|Universo|Tele|Univision|FOX Deportes)\b/, 'broadcast'],
+    [/^(ESPN|ESPN2|ESPNU|ESPNEWS|ESPN Deportes|FS1|FS2|TNT|TBS|truTV|USA|CBSSN|NBCSN|Golf Channel|NFL Net|NFL Network)\b/i, 'cable'],
+    [/FloSports|YouTube|DAZN|BallerTV|Front Row|Stadium|Rumble|Twitch|Hulu/i, 'other'],
+  ];
+  function networkPackage(name) {
+    for (const [re, key] of NETWORK_RULES) if (re.test(name)) return key;
+    return 'other';
   }
 
   // Postseason and tournament games carry a headline naming the round.
@@ -178,6 +226,7 @@ const ESPN = (() => {
       displayClock: st.displayClock || '',
       home, away, fav,
       tv: parseBroadcast(comp),
+      networks: parseNetworks(comp),
       note: parseNote(comp),
     };
     if (L.clock === 'innings') g.bases = parseBaseball(comp, type);
@@ -226,8 +275,8 @@ const ESPN = (() => {
     return [...byName.values()];
   }
 
-  async function fetchGroups(L) {
-    const res = await fetch(standingsUrl(L));
+  async function fetchGroups(L, paramOverride) {
+    const res = await fetch(standingsUrl(L, paramOverride));
     if (!res.ok) throw new Error(`standings ${res.status}`);
     const out = [];
     walkStandings(await res.json(), out);
@@ -279,7 +328,7 @@ const ESPN = (() => {
 
   return {
     scoreboardUrl, oddsUrl, standingsUrl,
-    parseEvent, parseOdds, pickOddsItem, parseCalendar,
+    parseEvent, parseOdds, pickOddsItem, parseCalendar, networkPackage,
     fetchGroups, fetchJson, impliedProb,
   };
 })();

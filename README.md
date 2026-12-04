@@ -64,9 +64,24 @@ There is **no per-league prominence weight**, by decision. A band-1 Tuesday G Le
 a band-2 Monday night NFL game, deliberately — the claim is "the most interesting game on, whatever
 sport it is", not a popularity ranking.
 
+**Only televised games.** Settings → TV & Streaming has a master switch and a list of
+services — broadcast, cable, conference networks, regional sports, ESPN+, Peacock, Paramount+,
+Prime Video, Apple TV, Netflix, HBO Max, Disney+, Sunday Ticket, league passes, team apps and
+other streaming. Check what you have and the board hides what you cannot watch, with a
+separate override so your favourite teams show up regardless. The buckets come from a survey
+of every network string ESPN returned across all eleven leagues (193 distinct strings), so
+they are close but not exact; anything unrecognised counts as Other streaming rather than
+being hidden. Games where ESPN lists no network at all are hidden while the filter is on.
+
 **Filters** are per league and independent. In combined mode they collapse into one scrollable
 list with a heading per league and that league's conferences underneath, so narrowing college
 basketball to the SEC leaves college football showing everything.
+
+College conferences roll up honestly rather than into an "Other" bucket: football is the
+Power 4 plus Independents plus **Group of 5**, basketball is the five majors plus
+**Mid-Major**, and both carry a **Non-D1** chip for the D2, D3 and NAIA opponents the D1
+feeds include. College football fetches FBS and FCS in one request; **FCS is off by default**
+because it roughly doubles a fall Saturday.
 
 ## Not in v1, on purpose
 

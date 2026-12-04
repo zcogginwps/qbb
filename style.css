@@ -51,17 +51,17 @@ body {
 }
 .demo-badge[hidden] { display: none; }
 
-.picker { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.picker { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
 .picker[hidden] { display: none; }
 select {
-  appearance: none; -webkit-appearance: none; min-width: 0; flex: 1 1 auto;
+  appearance: none; -webkit-appearance: none; min-width: 0; flex: 1 1 auto; height: 38px;
   background: var(--chip) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b93a7' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 8px center;
   color: var(--text); border: 1px solid var(--line); border-radius: 8px;
-  padding: 5px 22px 5px 9px; font: inherit; font-weight: 700; font-size: 12.5px; cursor: pointer;
+  padding: 5px 24px 5px 11px; font: inherit; font-weight: 700; font-size: 13.5px; cursor: pointer;
 }
 .step {
   flex: none; border: 1px solid var(--line); background: var(--chip); color: var(--text);
-  border-radius: 8px; width: 26px; height: 28px; font-size: 16px; font-weight: 800; line-height: 1;
+  border-radius: 9px; width: 36px; height: 38px; font-size: 19px; font-weight: 800; line-height: 1;
   cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent;
 }
 .step:disabled { opacity: .35; cursor: default; }
@@ -365,3 +365,18 @@ body.panel-open { overflow: hidden; }
   background: var(--chip); border: 1px solid var(--line); color: var(--text); border-radius: 10px;
   padding: 9px 12px; font: inherit; font-size: 15px;
 }
+
+/* Sport symbol on a card, shown only when the board actually mixes sports */
+.meta .league { display: inline-flex; align-items: center; gap: 4px; }
+.sporticon { font-style: normal; font-size: 12px; line-height: 1; filter: saturate(.9); }
+
+/* TV & Streaming settings */
+.toggle-list.lead { margin-bottom: 18px; }
+.toggle-list.lead li { padding: 13px 4px; }
+.toggle-list.dim, .toggle-list li.dim { opacity: .45; }
+.panel-head-sm {
+  margin: 4px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: 1.3px;
+  color: var(--muted);
+}
+.panel-note.fine { margin-top: 14px; font-size: 11.5px; opacity: .8; line-height: 1.45; }
+.legend small { display: block; color: var(--muted); opacity: .75; font-size: 11px; margin-top: 2px; }

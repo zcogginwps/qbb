@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '1';
+const APP_VERSION = '2';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -81,6 +81,7 @@ function activeLeagues() {
 
 // Whether a game belongs on the board at all.
 function gameVisible(g) {
+  if (!passesTv(g)) return false;
   if (favoritesView()) return isFavoriteGame(g);
   if (combine) {
     // A favourite always shows when Favorites is checked, even if that league's own
@@ -141,6 +142,30 @@ const oddsCache = store.get('odds', {});
 const oddsAttempts = new Map();
 const ODDS_RETRY_MS = 10 * 60 * 1000;
 
+/* ---------- television ----------
+ * "Only include televised games" hides anything that is not on a service you have. The
+ * package list and what a new user starts with are in leagues.js; mapping ESPN's free-text
+ * network names onto those packages is in espn.js.
+ *
+ * Games with no network listed at all are hidden when the filter is on — Zane's call. ESPN
+ * lists none on roughly 4-10% of college games, so this is not nothing.
+ */
+let tvOnly = store.get('tv_only', false);
+let tvPkgs = new Set(store.get('tv_pkgs', TV_DEFAULT));
+let tvFavOverride = store.get('tv_fav_override', true);
+function saveTv() {
+  store.set('tv_only', tvOnly);
+  store.set('tv_pkgs', [...tvPkgs]);
+  store.set('tv_fav_override', tvFavOverride);
+}
+function passesTv(g) {
+  if (!tvOnly) return true;
+  if (tvFavOverride && isFavoriteGame(g)) return true;
+  const nets = g.networks || [];
+  if (!nets.length) return false;
+  return nets.some(nm => tvPkgs.has(ESPN.networkPackage(nm)));
+}
+
 /* ---------- conference / division groups ----------
  * Built at runtime from each league's standings tree, because pro teams carry no
  * conferenceId at all. Cached for a week. A league whose groups have not loaded yet simply
@@ -151,50 +176,108 @@ const groupsByLeague = {};     // lg -> [{id, name, short, teams}]
 const teamGroup = {};          // lg -> Map(teamId -> group id)
 const groupsLoading = new Set();
 
-function applyGroups(lg, raw) {
+// `raw` is the league's own standings tree; `extraRaw` maps an extra group id (FCS) to its
+// own tree, fetched separately because ESPN keeps the divisions in different places.
+function applyGroups(lg, raw, extraRaw) {
   const L = LEAGUES[lg];
+  const cg = L.collegeGroups;
   let groups;
-  if (L.majors) {
-    // Too many conferences for one chip each: the named ones get their own and everything
-    // else rolls into "Other", so no game is ever unfilterable.
-    const majors = raw.filter(g => L.majors.includes(g.id));
-    const rest = raw.filter(g => !L.majors.includes(g.id));
-    groups = L.majors.map(id => majors.find(g => g.id === id)).filter(Boolean);
+  if (cg) {
+    // Too many conferences for one chip each. The named ones get their own; the remainder
+    // rolls into a bucket with an honest name (Group of 5, Mid-Major) rather than "Other".
+    const own = cg.own.map(id => raw.find(g => g.id === id)).filter(Boolean);
+    const rest = raw.filter(g => !cg.own.includes(g.id));
+    groups = [...own];
     if (rest.length) {
-      // Keep each team's own conference name on it, so the picker can still say which
-      // conference a team is in even though the chip just says "Other".
+      // Each team keeps its real conference name, so the picker can still say a team is in
+      // the Mountain West even though the chip reads "Group of 5".
       groups.push({
-        id: 'other', name: 'Other',
+        id: cg.rest.id, name: cg.rest.label,
         teams: rest.flatMap(g => g.teams.map(t => ({ ...t, conf: g.name }))),
       });
     }
+    for (const ex of cg.extra || []) {
+      const tree = (extraRaw || {})[ex.id] || [];
+      if (!tree.length) continue;
+      groups.push({
+        id: ex.id, name: ex.label,
+        teams: tree.flatMap(g => g.teams.map(t => ({ ...t, conf: g.name }))),
+      });
+    }
+    // A bucket with no roster: anything in the feed that is in none of the trees above.
+    // In college basketball that is the D2/D3/NAIA opponents the D1 feed carries.
+    if (cg.unknown) groups.push({ id: cg.unknown.id, name: cg.unknown.label, teams: [] });
   } else {
     groups = raw;
   }
   groups = groups.map(g => ({
     ...g,
-    short: g.id === 'other' ? 'Other' : shortGroupName(g.name),
+    short: shortGroupName(g.name),
     teams: g.teams.map(t => ({ ...t, conf: t.conf || g.name })),
   }));
   groupsByLeague[lg] = groups;
   const map = new Map();
   for (const g of groups) for (const t of g.teams) map.set(t.id, g.id);
   teamGroup[lg] = map;
+  seedDefaultFilters(lg);
 }
+
+// The group a team belongs to. A college team in none of the trees is non-D1 rather than
+// unfilterable, which is what gives those games a chip of their own.
+function groupIdFor(lg, teamId) {
+  const map = teamGroup[lg];
+  if (!map) return null;
+  const hit = map.get(teamId);
+  if (hit) return hit;
+  const cg = LEAGUES[lg].collegeGroups;
+  return cg && cg.unknown ? cg.unknown.id : null;
+}
+
+// A league may want a group off to begin with (FCS roughly doubles a fall Saturday). The
+// 'all' sentinel cannot express that, so the first time groups load for an untouched league
+// the sentinel is replaced by the explicit set minus those groups.
+function seedDefaultFilters(lg) {
+  const cg = LEAGUES[lg].collegeGroups;
+  const off = (cg && cg.extra || []).filter(e => e.defaultOff).map(e => e.id);
+  if (!off.length) return;
+  const f = filtersFor(lg);
+  if (!f.has('all')) return;                 // the user has already chosen; leave it alone
+  f.delete('all');
+  for (const g of groupsByLeague[lg] || []) if (!off.includes(g.id)) f.add(g.id);
+  f.add('fav');
+  if (LEAGUES[lg].hasRankings) f.add('top25');
+  lset(lg, 'filters', [...f]);
+}
+
+// Whether the user has narrowed this league themselves. Seeding a default-off group (FCS)
+// must not make the summary claim they filtered something.
+const userFiltered = lg => !!lget(lg, 'filters_touched', false);
+function markFiltered(lg) { lset(lg, 'filters_touched', true); }
 
 async function loadGroups(lg) {
   if (groupsByLeague[lg] || groupsLoading.has(lg)) return;
   const cached = lget(lg, 'groups', null);
-  if (cached && Date.now() - cached.at < GROUPS_TTL_MS && cached.raw) {
-    applyGroups(lg, cached.raw);
+  // A cache written before this league gained an extra tree (FCS) has no `extra`, and would
+  // otherwise keep that chip missing for a week. Treat it as stale.
+  const wantsExtra = (((LEAGUES[lg].collegeGroups || {}).extra) || []).length > 0;
+  const usable = cached && cached.raw && (!wantsExtra || cached.extra);
+  if (usable && Date.now() - cached.at < GROUPS_TTL_MS) {
+    applyGroups(lg, cached.raw, cached.extra);
     renderFilters();
     return;
   }
   groupsLoading.add(lg);
   try {
-    const raw = await ESPN.fetchGroups(LEAGUES[lg]);
-    lset(lg, 'groups', { at: Date.now(), raw });
-    applyGroups(lg, raw);
+    const L = LEAGUES[lg];
+    const extras = (L.collegeGroups && L.collegeGroups.extra) || [];
+    const [raw, ...extraTrees] = await Promise.all([
+      ESPN.fetchGroups(L),
+      ...extras.map(e => ESPN.fetchGroups(L, e.param).catch(() => [])),
+    ]);
+    const extra = {};
+    extras.forEach((e, i) => { extra[e.id] = extraTrees[i] || []; });
+    lset(lg, 'groups', { at: Date.now(), raw, extra });
+    applyGroups(lg, raw, extra);
     renderFilters();
     render();
   } catch { /* leave the league unfiltered rather than empty */ }
@@ -220,9 +303,8 @@ function passesFilters(g) {
   if (f.has('fav') && isFavoriteGame(g)) return true;
   if (f.has('top25') && (g.home.curated || g.away.curated)) return true;
   if (!hasGroups(lg)) return true;
-  const map = teamGroup[lg];
-  if (!map) return true;
-  return f.has(map.get(g.home.id)) || f.has(map.get(g.away.id));
+  if (!teamGroup[lg]) return true;
+  return f.has(groupIdFor(lg, g.home.id)) || f.has(groupIdFor(lg, g.away.id));
 }
 function toggleFilter(lg, key) {
   const f = filtersFor(lg);
@@ -236,12 +318,15 @@ function toggleFilter(lg, key) {
   if (f.has(key)) f.delete(key); else f.add(key);
   if (![...f].some(k => k !== 'fav' && k !== 'top25')) f.add('all');  // never an empty board
   lset(lg, 'filters', [...f]);
+  markFiltered(lg);
   renderFilters();
   render();
 }
 function resetFilters(lg) {
   filterState[lg] = new Set(['all']);
   lset(lg, 'filters', ['all']);
+  lset(lg, 'filters_touched', false);
+  seedDefaultFilters(lg);
   renderFilters();
   render();
 }
@@ -730,6 +815,15 @@ function oddsText(g) {
   return '';
 }
 
+// Some games list half a dozen regional feeds; the card shows the first two and the full
+// list stays in the title attribute.
+function shortTv(g) {
+  const nets = g.networks || [];
+  if (!nets.length) return g.tv || 'TV TBD';
+  if (nets.length <= 2) return nets.join('/');
+  return `${nets.slice(0, 2).join('/')} +${nets.length - 2}`;
+}
+
 function basesText(g) {
   const b = g.bases;
   if (!b || typeof b.outs !== 'number') return '';
@@ -748,12 +842,12 @@ function cardHtml(g, fav, showLeague) {
     </div>
     <div class="status">${statusHtml(g)}</div>
     <div class="meta">
-      ${showLeague ? `<span class="league">${esc(L.short)}</span>` : ''}
+      ${showLeague ? `<span class="league"><i class="sporticon">${sportOf(g.league).icon}</i>${esc(L.short)}</span>` : ''}
       ${oddsText(g) ? `<span class="odds">${esc(oddsText(g))}</span>` : ''}
       ${isLive(g) ? `<span class="tier">${esc(tierLabel(g))}</span>` : ''}
       ${isLive(g) && basesText(g) ? `<span class="bases">${esc(basesText(g))}</span>` : ''}
       ${g.note ? `<span class="note">${esc(g.note)}</span>` : ''}
-      <span class="tv">${esc(g.tv || 'TV TBD')}</span>
+      <span class="tv" title="${esc(g.tv)}">${esc(shortTv(g))}</span>
     </div>`;
 }
 
@@ -889,7 +983,7 @@ function renderFilters() {
         `<div class="conf-league"><h3>${esc(LEAGUES[lg].label)}</h3>
            <div class="filters">${chipsFor(lg)}</div></div>`).join('');
       els.confGroups.scrollTop = scroll;
-      const narrowed = leagues.filter(lg => !filtersFor(lg).has('all')).length;
+      const narrowed = leagues.filter(userFiltered).length;
       els.confSummary.textContent = narrowed
         ? `Conferences · ${narrowed} league${narrowed === 1 ? '' : 's'} filtered`
         : 'Conferences · all';
@@ -1082,7 +1176,7 @@ function closePanel() {
 }
 
 const PANEL_TITLES = {
-  home: 'Settings', leagues: 'Leagues', favlist: 'Favorite Teams',
+  home: 'Settings', leagues: 'Leagues', tv: 'TV & Streaming', favlist: 'Favorite Teams',
   favleagues: 'Add a Favorite Team', favgroups: 'Pick a Conference', favteams: 'Pick a Team',
 };
 function showPanelView(view, arg) {
@@ -1098,6 +1192,7 @@ function showPanelView(view, arg) {
   els.panelBody.scrollTop = 0;
   if (view === 'home') renderPanelHome();
   else if (view === 'leagues') renderPanelLeagues();
+  else if (view === 'tv') renderPanelTv();
   else if (view === 'favlist') renderFavList();
   else if (view === 'favleagues') renderFavLeagues();
   else if (view === 'favgroups') renderFavGroups();
@@ -1117,6 +1212,10 @@ function renderPanelHome() {
       <button class="cat-btn" data-view="leagues">
         <span>Leagues<span class="sub">Which leagues appear in the app</span></span>
         <span><span class="count">${onCount} on</span><span class="chev">›</span></span>
+      </button>
+      <button class="cat-btn" data-view="tv">
+        <span>TV &amp; Streaming<span class="sub">Only show games you can actually watch</span></span>
+        <span><span class="count">${tvOnly ? `${tvPkgs.size} on` : 'Off'}</span><span class="chev">\u203a</span></span>
       </button>
       <button class="cat-btn" data-view="favlist">
         <span>Favorite Teams<span class="sub">Their games are starred automatically</span></span>
@@ -1138,6 +1237,37 @@ function renderPanelLeagues() {
           <span class="t-sub">${esc(L.short)}${inSeason(k, month) ? ' · in season' : ' · out of season'}</span></span>
       </li>`;
     }).join('')}</ul>`;
+}
+
+function renderPanelTv() {
+  const pkgRows = TV_PACKAGES.map(p => {
+    const on = tvPkgs.has(p.key);
+    return `<li data-pkg="${esc(p.key)}">
+      <span class="box${on ? ' on' : ''}">${on ? '\u2713' : ''}</span>
+      <span class="grow"><span class="t-name">${esc(p.label)}</span>
+        <span class="t-sub">${esc(p.sub || '')}</span></span>
+    </li>`;
+  }).join('');
+  els.panelBody.innerHTML = `
+    <ul class="toggle-list lead">
+      <li data-act="tv-only">
+        <span class="box${tvOnly ? ' on' : ''}">${tvOnly ? '\u2713' : ''}</span>
+        <span class="grow"><span class="t-name">Only include televised games</span>
+          <span class="t-sub">Hide anything that is not on a service below</span></span>
+      </li>
+      <li data-act="tv-fav"${tvOnly ? '' : ' class="dim"'}>
+        <span class="box${tvFavOverride ? ' on' : ''}">${tvFavOverride ? '\u2713' : ''}</span>
+        <span class="grow"><span class="t-name">Override for favorite teams</span>
+          <span class="t-sub">Show your teams even when they are not on</span></span>
+      </li>
+    </ul>
+    <h3 class="panel-head-sm">What you can watch</h3>
+    <p class="panel-note">Check everything you have. A game shows if it is on any of them.</p>
+    <ul class="toggle-list${tvOnly ? '' : ' dim'}">${pkgRows}</ul>
+    <p class="panel-note fine">ESPN's network names are free text and there are hundreds of
+      them, so this is close but not exact. Anything unrecognised counts as Other streaming
+      rather than being hidden. Games where ESPN lists no network at all are hidden while this
+      is on.</p>`;
 }
 
 function renderFavList() {
@@ -1260,6 +1390,18 @@ els.panel.addEventListener('click', e => {
     showPanelView('favteams', g);
     return;
   }
+  if (e.target.closest('[data-act="tv-only"]')) {
+    tvOnly = !tvOnly; saveTv(); renderPanelTv(); render(); return;
+  }
+  if (e.target.closest('[data-act="tv-fav"]')) {
+    tvFavOverride = !tvFavOverride; saveTv(); renderPanelTv(); render(); return;
+  }
+  const pkgRow = e.target.closest('li[data-pkg]');
+  if (pkgRow) {
+    const k = pkgRow.dataset.pkg;
+    if (tvPkgs.has(k)) tvPkgs.delete(k); else tvPkgs.add(k);
+    saveTv(); renderPanelTv(); render(); return;
+  }
   const leagueRow = e.target.closest('.toggle-list li[data-league]');
   if (leagueRow) {
     const k = leagueRow.dataset.league;
@@ -1289,34 +1431,48 @@ els.panel.addEventListener('click', e => {
  * away from what the code does. Worth more with eleven leagues, not less.
  */
 function renderLegend() {
+  // Grouped by sport: every league of a sport shares a tier rule, so listing all eleven was
+  // eleven ways of saying five things. The text is generated from the registry, so the
+  // plain-English description can never drift from what the code does.
   const act = activeLeagues();
-  const rows = act.map(lg => {
-    const L = LEAGUES[lg], t = L.tier;
+  const bySport = new Map();
+  for (const lg of act) {
+    const sp = LEAGUES[lg].sport;
+    if (!bySport.has(sp)) bySport.set(sp, []);
+    bySport.get(sp).push(lg);
+  }
+  const rows = [...bySport.entries()].map(([sp, lgs]) => {
+    const L = LEAGUES[lgs[0]], t = L.tier, S = SPORTS[sp] || { label: sp, icon: '' };
     let rule;
     if (t.rule === 'reach') {
-      rule = `the margin against what is still in reach — within one reach, twice that, then beyond.
-              Reach runs from ${L.reach.floor.toFixed(0)} points up to ${L.reach.cap.toFixed(0)}, tapering
-              to about ${L.reach.perMin.toFixed(1)} per minute left at the end`;
+      rule = `the margin against what is still in reach \u2014 within one reach, twice that, then
+              beyond. Reach runs from about ${L.reach.floor.toFixed(0)} points up to
+              ${L.reach.cap.toFixed(0)}, tapering at the end to roughly
+              ${L.reach.perMin.toFixed(1)} per minute left`;
     } else if (t.rule === 'tie') {
-      rule = `Tier 1 is a level game, Tier 2 a one-${L.unitName} lead, and so on`;
+      rule = `Tier 1 is a level game, Tier 2 a one-${L.unitName} lead, Tier 3 two, and so on`;
     } else {
-      rule = `Tier 1 is within ${t.unit} (one ${L.unitName}), Tier 2 is ${t.unit + 1}–${t.unit * 2}, and so on`;
+      rule = `Tier 1 is within ${t.unit} (one ${L.unitName}), Tier 2 is ${t.unit + 1}\u2013${t.unit * 2},
+              and so on`;
     }
     const gap = t.bottomSlot > t.bands
-      ? ` Its deepest tier sits at ${t.bottomSlot} rather than ${t.bands}, so a blowout drops as far here as in a six-tier sport.`
+      ? ` Its deepest tier sits at ${t.bottomSlot} rather than ${t.bands}, so a blowout drops as
+         far here as in a six-tier sport.`
       : '';
-    return `<span><b>${esc(L.short)}</b> — ${rule}.${gap}</span>`;
+    const leagues = lgs.map(k => LEAGUES[k].short).join(', ');
+    return `<span><b>${S.icon} ${esc(S.label)}</b> \u2014 ${rule}.${gap}
+      <small>${esc(leagues)}</small></span>`;
   });
   byId('legend').innerHTML =
     `<h3>How the board is sorted</h3>
      <span>Live games first, tightest tier at the top. Inside a tier, the game with the least
-       <b>real</b> time left comes first — two minutes of football is about ten real minutes,
+       <b>real</b> time left comes first \u2014 two minutes of football is about ten real minutes,
        two of basketball about six, so game-clock time cannot order a board that mixes sports.</span>
      <span>Starred games always sort first. Games that have just started are held at the bottom
        of Live for a few minutes, because ESPN flags them in progress before they begin.</span>
-     <h3>Tiers by league</h3>${rows.join('')}
-     <p class="fine">Every league is on the same tier scale, with no weighting for how big the
-       league is — the most interesting game wins whatever sport it is in. Scores and odds from
+     <h3>Tiers by sport</h3>${rows.join('')}
+     <p class="fine">Every sport is on the same tier scale, with no weighting for how big the
+       league is \u2014 the most interesting game wins whatever sport it is in. Scores and odds from
        ESPN. Build ${APP_VERSION}.</p>`;
 }
 
