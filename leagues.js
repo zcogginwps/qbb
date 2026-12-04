@@ -66,6 +66,9 @@ const LEAGUES = {
     unitName: 'score', unitDiv: 8, demoBase: 20,
     hasRankings: false, pricing: 'spread',
     collegeGroups: null,                 // 8 divisions is a sane number of chips: show them all
+    // CBS and Fox carry DIFFERENT games in different markets in the Sunday afternoon
+    // windows, so "on CBS" does not mean you can watch it. See markRegional() in app.js.
+    splitMarket: /^(CBS|FOX|Fox)\b/,
   },
   ncaaf: {
     label: 'College Football', short: 'NCAAF', sport: 'football', slug: 'college-football',

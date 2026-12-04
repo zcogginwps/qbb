@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '3';
+const APP_VERSION = '4';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -164,6 +164,77 @@ function passesTv(g) {
   const nets = g.networks || [];
   if (!nets.length) return false;
   return nets.some(nm => tvPkgs.has(ESPN.networkPackage(nm)));
+}
+
+/* ---------- regional availability ----------
+ * "On CBS" does not mean you can watch it. CBS and Fox carry DIFFERENT games in different
+ * markets in the Sunday afternoon windows, and ESPN cannot say which one you get: every NFL
+ * game comes back with market.type "National" — 58 of 58 across weeks 10-13 of 2026,
+ * including plainly regional 1:00 kickoffs. The field is not broken, it is just useless here,
+ * because "CBS" is one network name covering a dozen simultaneous games. MLB and the NBA do
+ * get real Home / Away / National tags, since their regional feeds have distinct names, so
+ * this is an NFL-only problem and the TV filter already handles the rest.
+ *
+ * So the board flags rather than predicts. Actually resolving it needs the weekly
+ * market-by-market distribution maps at 506sports.com, which are colour-coded PNGs: a
+ * scheduled weekly scrape plus pixel sampling against a market-to-coordinate table. That was
+ * considered and rejected — the app's whole premise is that it keeps working untouched for
+ * months, and a scraper nobody is watching is a scraper that is quietly wrong.
+ *
+ * The window's game count is cheap and honest, so it goes in the tooltip: one of two is a
+ * very different proposition from one of five.
+ */
+function etParts(d) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    weekday: 'short', month: '2-digit', day: '2-digit', hour: 'numeric', hour12: false,
+  }).formatToParts(d);
+  const get = t => (parts.find(x => x.type === t) || {}).value || '';
+  return { day: get('weekday'), hour: Number(get('hour')) % 24, key: get('month') + get('day') };
+}
+
+// Sets g.regional to the number of games that network carries in the same window, or 0 when
+// the game goes to every market. Counting is safe here because the slate arrives whole: a
+// week-based fetch returns the entire week, and a date-based one the entire day.
+function markRegional(list) {
+  const counts = new Map();
+  for (const g of list) {
+    g.regional = 0;
+    g.rgnKey = '';
+    const re = (LEAGUES[g.league] || {}).splitMarket;
+    if (!re) continue;
+    const et = etParts(g.date);
+    // Only the Sunday afternoon windows split. A 1:00 kickoff is hour 13; the late window is
+    // 4:05 and 4:25, both hour 16. Thanksgiving, Christmas, Saturday, the morning games from
+    // Europe and every night game are single-game windows that go to every market.
+    if (et.day !== 'Sun' || (et.hour !== 13 && et.hour !== 16)) continue;
+    for (const nm of g.networks || []) {
+      if (!re.test(nm)) continue;
+      g.rgnKey = `${g.league}|${et.key}|${et.hour}|${nm.replace(/^Fox/, 'FOX')}`;
+      counts.set(g.rgnKey, (counts.get(g.rgnKey) || 0) + 1);
+    }
+  }
+  for (const g of list) if (g.rgnKey) g.regional = counts.get(g.rgnKey) || 0;
+}
+
+// The network whose split put the flag on this game, for the tooltip.
+function regionalNet(g) {
+  return (g.rgnKey || '').split('|')[3] || 'this network';
+}
+
+// The count goes in the text, not just the tooltip: a title attribute never opens on a
+// phone, and one of two versus one of five is the whole point of showing this at all.
+function regionalLabel(g) {
+  return g.regional > 1 ? `regional 1/${g.regional}` : 'regional';
+}
+
+function regionalTitle(g) {
+  const net = regionalNet(g);
+  return g.regional > 1
+    ? `${net} carries ${g.regional} games in this window and shows a different one in each `
+      + `market, so this may not be the one your affiliate airs. The feed cannot tell us which.`
+    : `${net}'s only game in this window, so most markets get it \u2014 but a market whose own `
+      + `team is playing at the same time may be shown that game instead.`;
 }
 
 /* ---------- conference / division groups ----------
@@ -669,6 +740,7 @@ async function refresh() {
       else failed.push(LEAGUES[leagues[i]].short);
     });
     games = DEMO ? applyDemo(out) : out;
+    markRegional(games);
     store.set('odds', oddsCache);
     lastFetched = new Date();
     byId('demo-badge').hidden = !DEMO;
@@ -851,6 +923,7 @@ function cardHtml(g, fav, showLeague) {
       ${isLive(g) && basesText(g) ? `<span class="bases">${esc(basesText(g))}</span>` : ''}
       ${g.note ? `<span class="note">${esc(g.note)}</span>` : ''}
       <span class="tv" title="${esc(g.tv)}">${esc(shortTv(g))}</span>
+      ${g.regional ? `<span class="rgn" title="${esc(regionalTitle(g))}">${esc(regionalLabel(g))}</span>` : ''}
     </div>`;
 }
 
@@ -1467,6 +1540,19 @@ function renderLegend() {
     return `<span><b>${S.icon} ${esc(S.label)}</b> \u2014 ${rule}.${gap}
       <small>${esc(leagues)}</small></span>`;
   });
+  // Only worth explaining when a league that actually splits by market is on the board.
+  const split = act.some(lg => LEAGUES[lg].splitMarket);
+  const regional = !split ? '' : `<h3>Regional games</h3>
+     <span>CBS and Fox carry <b>different games in different markets</b> in the Sunday
+       afternoon windows, and the scores feed cannot say which one you get \u2014 every NFL game
+       arrives tagged national, because one network name is covering a dozen simultaneous
+       games. Those are marked <b>regional</b>: the network is right, but the game may not be
+       the one your affiliate shows, and <b>1/4</b> means that network has four games in the
+       window and your market gets one of them.</span>
+     <span>Everything else is the same everywhere \u2014 night games, Thanksgiving, Christmas and
+       anything on cable or streaming are single-game windows. So is every other league here:
+       regional feeds elsewhere have names of their own, which the TV filter reads.</span>`;
+
   byId('legend').innerHTML =
     `<h3>How the board is sorted</h3>
      <span>Live games first, tightest tier at the top. Inside a tier, the game with the least
@@ -1474,7 +1560,7 @@ function renderLegend() {
        two of basketball about six, so game-clock time cannot order a board that mixes sports.</span>
      <span>Starred games always sort first. Games that have just started are held at the bottom
        of Live for a few minutes, because ESPN flags them in progress before they begin.</span>
-     <h3>Tiers by sport</h3>${rows.join('')}
+     <h3>Tiers by sport</h3>${rows.join('')}${regional}
      <p class="fine">Every sport is on the same tier scale, with no weighting for how big the
        league is \u2014 the most interesting game wins whatever sport it is in. Scores and odds from
        ESPN. Build ${APP_VERSION}.</p>`;

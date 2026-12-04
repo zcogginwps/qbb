@@ -73,6 +73,22 @@ of every network string ESPN returned across all eleven leagues (193 distinct st
 they are close but not exact; anything unrecognised counts as Other streaming rather than
 being hidden. Games where ESPN lists no network at all are hidden while the filter is on.
 
+**Regional games.** On Sunday afternoons CBS and Fox carry different games in different
+markets, so "on CBS" does not mean you can watch it. ESPN cannot help: every NFL game comes
+back tagged `market.type: "National"` — 58 of 58 across weeks 10-13 of 2026, including
+plainly regional 1:00 kickoffs — because one network name is covering a dozen simultaneous
+games. MLB and the NBA do get real Home/Away tags, since their regional feeds have distinct
+names, so this is an NFL-only problem. Those games are tagged **regional 1/4**: the network
+is right, the game may not be the one your affiliate shows, and four is how many that network
+has in the window. Night games, Thanksgiving, Christmas and anything on cable or streaming
+are single-game windows and go unflagged.
+
+Actually *resolving* it is possible — the weekly market-by-market maps at 506sports.com are
+colour-coded PNGs, and pixel-sampling them against a market-to-coordinate table works. It was
+rejected deliberately: that needs a scheduled weekly scrape, and the app's premise is that it
+keeps working untouched for months. A scraper nobody is watching is a scraper that is quietly
+wrong. Don't add one.
+
 **Filters** are per league and independent. In combined mode they collapse into one scrollable
 list with a heading per league and that league's conferences underneath, so narrowing college
 basketball to the SEC leaves college football showing everything.
