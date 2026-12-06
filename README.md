@@ -115,8 +115,10 @@ rather than League passes, because they are cable channels that happen to be lea
 **Rankings.** Settings → Rankings picks the poll per league: AP, Coaches and the CFP committee
 for college football, AP and Coaches for college basketball. That choice drives both the rank
 on the card and what the Top 25 chip filters on. Teams below the top division get their own
-level's poll applied automatically and tagged with it, so a Division II side reads "D2 #5"
-rather than "#5". ESPN publishes those level polls for football only — there is no Division II
+level's poll applied automatically and tagged with it, so a Division II side reads as the
+number with a small grey `D2` under it rather than a bare `#5`. Those level polls are
+**display only and never feed the Top 25 chip** — an FCS team at #10 in the FCS coaches poll
+is not a top-25 team, and its game should not come through on that chip. ESPN publishes those level polls for football only — there is no Division II
 basketball poll, so a D2 basketball team correctly shows no rank at all.
 
 Deliberately NOT offered, unlike the single-sport app: the JP Poll and the SP+/FPI/SRS/Elo

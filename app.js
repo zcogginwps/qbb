@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -385,7 +385,11 @@ function rankInfo(lg, t) {
   }
   return null;
 }
-const isRanked = (lg, t) => !!rankInfo(lg, t);
+/* The Top 25 chip means the actual Top 25, so a level rank does not count: an FCS team at
+ * #10 in the FCS coaches poll is not a top-25 team and its game should not come through on
+ * that chip. The level polls are display only — the tag under the number — which is how the
+ * college football app has always had it. */
+const isTopRanked = (lg, t) => { const r = rankInfo(lg, t); return !!r && !r.level; };
 
 /* ---------- conference / division groups ----------
  * Built at runtime from each league's standings tree, because pro teams carry no
@@ -541,7 +545,7 @@ function passesFilters(g) {
   const f = filtersFor(lg);
   if (f.has('all')) return true;
   if (f.has('fav') && isFavoriteGame(g)) return true;
-  if (f.has('top25') && (isRanked(lg, g.home) || isRanked(lg, g.away))) return true;
+  if (f.has('top25') && (isTopRanked(lg, g.home) || isTopRanked(lg, g.away))) return true;
   if (!hasGroups(lg)) return true;
   if (!teamGroup[lg]) return true;
   return f.has(groupIdFor(lg, g.home.id)) || f.has(groupIdFor(lg, g.away.id));
