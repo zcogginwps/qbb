@@ -100,10 +100,23 @@ const LEAGUES = {
       own: ['8', '5', '4', '1', '18'],   // SEC, Big Ten, Big 12, ACC, Independents
       rest: { id: 'g5', label: 'G5',
               title: 'Group of 5: American, CUSA, MAC, Mountain West, Pac-12, Sun Belt' },
-      // A second standings tree, fetched once and cached, so FCS teams are recognised rather
-      // than falling through to Div 2.
-      extra: [{ id: 'fcs', label: 'FCS', param: 'group=81' }],
-      unknown: { id: 'd2', label: 'Div 2', title: 'Everything below Division I' },
+      /* `param` is an extra STANDINGS tree, fetched once and cached, so those teams are
+       * recognised rather than falling through to Div 2. `feed` is an extra SCOREBOARD
+       * request, fetched only while that chip is on.
+       *
+       * FCS needs only the tree: groups=90 already returns FBS and FCS games together.
+       * Division II needs BOTH. Its games live on groups=35 and appear in no other feed, so
+       * without that request a Division II game does not exist in this app at all — the chip
+       * was there from the start and the games never were. Caught 2026-12-05, when a D2
+       * playoff game that was definitely being played could not be found anywhere. */
+      extra: [
+        { id: 'fcs', label: 'FCS', param: 'group=81' },
+        { id: 'd2', label: 'Div 2', param: 'group=35', feed: '35',
+          title: 'Division II and everything below it' },
+      ],
+      // Anything in none of those trees — NAIA, Division III — joins Div 2. One chip for
+      // "below Division I" is what was asked for.
+      unknown: { id: 'd2', label: 'Div 2', title: 'Division II and everything below it' },
       // Power 4 and ranked games to begin with; G5, Independents, FCS and Div 2 are opt-in.
       defaultOn: ['8', '5', '4', '1'],
     },
@@ -144,9 +157,15 @@ const LEAGUES = {
     collegeGroups: {
       own: ['23', '7', '8', '2', '4'],   // SEC, Big Ten, Big 12, ACC, Big East
       rest: { id: 'mid', label: 'Mid', title: 'Every other Division I conference' },
-      // The D1 feed carries non-D1 opponents (8 of them on 2026-12-02: Haskell, Piedmont,
-      // Penn State Scranton...). They are in no D1 standings tree, so they land here.
-      unknown: { id: 'd2', label: 'Div 2', title: 'Everything below Division I' },
+      /* Sub-Division-I basketball has its own scoreboard feed on groups=51. Unlike football
+       * there is no usable standings tree for it — that endpoint returns an empty one — so
+       * this chip's roster is seeded from the teams that actually turn up in the games.
+       * Fetched only while the chip is on. */
+      extra: [{ id: 'd2', label: 'Div 2', feed: '51',
+                title: 'Division II and everything below it' }],
+      // The D1 feed also carries non-D1 opponents directly. They are in no D1 standings
+      // tree, so they land in the same chip.
+      unknown: { id: 'd2', label: 'Div 2', title: 'Division II and everything below it' },
       defaultOn: ['23', '7', '8', '2', '4'],   // majors + ranked; Mid and Div 2 are opt-in
     },
   },
@@ -168,7 +187,15 @@ const LEAGUES = {
     collegeGroups: {
       own: ['23', '7', '8', '2', '4'],
       rest: { id: 'mid', label: 'Mid', title: 'Every other Division I conference' },
-      unknown: { id: 'd2', label: 'Div 2', title: 'Everything below Division I' },
+      /* Sub-Division-I basketball has its own scoreboard feed on groups=51. Unlike football
+       * there is no usable standings tree for it — that endpoint returns an empty one — so
+       * this chip's roster is seeded from the teams that actually turn up in the games.
+       * Fetched only while the chip is on. */
+      extra: [{ id: 'd2', label: 'Div 2', feed: '51',
+                title: 'Division II and everything below it' }],
+      // The D1 feed also carries non-D1 opponents directly. They are in no D1 standings
+      // tree, so they land in the same chip.
+      unknown: { id: 'd2', label: 'Div 2', title: 'Division II and everything below it' },
       defaultOn: ['23', '7', '8', '2', '4'],
     },
   },

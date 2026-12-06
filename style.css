@@ -224,8 +224,15 @@ select {
 .meta .note { font-size: 11px; color: var(--accent); font-weight: 700; }
 .meta .tv { margin-left: auto; font-weight: 600; }
 .meta .bases { font-size: 11px; font-weight: 700; color: var(--text); }
-/* A level tag on a rank: "D2 #5" rather than "#5", which would read as fifth in the country. */
-.team .rank.lvl { font-size: 10px; letter-spacing: .2px; }
+/* A rank below the top division: the number reads normally, with a small grey tag under it
+   saying FCS or D2. Copied from the college football app, which is where it was settled. */
+.team .rank.lvl {
+  width: auto; min-width: 24px; display: flex; flex-direction: column;
+  align-items: flex-end; line-height: 1;
+}
+.team .rank small {
+  font-size: 8px; font-weight: 800; letter-spacing: .5px; color: var(--muted); margin-top: 2px;
+}
 
 /* Radio, for choices that are one-of rather than many-of (which poll to use). */
 .radio {

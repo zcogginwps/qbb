@@ -143,6 +143,23 @@ wrong. Don't add one.
 list with a heading per league and that league's conferences underneath, so narrowing college
 basketball to the SEC leaves college football showing everything.
 
+**Divisions below D1 have their own feed, and need their own request.** Division II football
+is `groups=35` and sub-D1 basketball is `groups=51`; those games appear in no other feed, so
+without the extra call a D2 game does not exist in the app — the chip was there from the start
+and the games never were. The extra request only fires while that chip is on, and toggling a
+chip that owns a feed triggers a refetch rather than just a re-render, or the games would not
+turn up until the next poll a minute later.
+
+Two traps lived here. An `extra` entry with no `param` must be skipped when fetching standings,
+because `standingsUrl` falls back to the league's own group — asking for sub-D1 basketball
+returned the whole of Division I and filed it under Div 2, after which every D1 team filtered
+as Div 2. And a division whose standings endpoint is empty (sub-D1 basketball) gets its roster
+seeded from the teams that turn up in the games, so they can still be favourited; without that
+you can see your team on the board and have no way to star it.
+
+Ranks below the top division read as the number with a small grey level tag underneath — `#2`
+over `D2` — not "D2 #2" inline. That is the college football app's markup, copied.
+
 College conference chips are **exactly the scheme the two single-sport apps already use** —
 football is SEC, Big Ten, Big 12, ACC, Indep, G5, FCS, Div 2; basketball is the five majors
 plus Mid, with Div 2 added here. So are the defaults, which matter just as much: football

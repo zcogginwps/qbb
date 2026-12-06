@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -288,6 +288,39 @@ function regionalTitle(g) {
       + `team is playing at the same time may be shown that game instead.`;
 }
 
+/* Teams that arrive in a feed but sit in no standings tree. Sub-Division-I basketball is
+ * the case that forces this: its games are on groups=51 but the matching standings endpoint
+ * returns nothing, so the chip would filter correctly while the Favorite Teams picker stayed
+ * empty — you could see your team on the board and have no way to star it.
+ *
+ * Their rows come from the games themselves and are cached with the rest of the group, so
+ * the picker keeps them once the season moves on.
+ */
+function rememberTeams(list) {
+  const touched = new Set();
+  for (const g of list) {
+    if (isBoard(g)) continue;
+    const cg = (LEAGUES[g.league] || {}).collegeGroups;
+    if (!cg || !cg.unknown || !teamGroup[g.league]) continue;
+    const groups = groupsByLeague[g.league] || [];
+    const bucket = groups.find(x => x.id === cg.unknown.id);
+    if (!bucket) continue;
+    for (const t of [g.home, g.away]) {
+      if (teamGroup[g.league].has(t.id)) continue;      // already placed by a real tree
+      if (bucket.teams.some(x => x.id === t.id)) continue;
+      bucket.teams.push({ id: t.id, name: t.name, full: t.full, abbr: t.abbr,
+                          logo: t.logo, conf: bucket.name });
+      touched.add(g.league);
+    }
+  }
+  for (const lg of touched) {
+    // Keep the lookup in step, or the team is in the picker but filters as unplaced.
+    for (const t of (groupsByLeague[lg] || []).find(x => x.id === 'd2').teams) {
+      if (!teamGroup[lg].has(t.id)) teamGroup[lg].set(t.id, 'd2');
+    }
+  }
+}
+
 /* ---------- rankings ----------
  * ESPN's scoreboard hands over one "curated" rank with no say in which poll it is: AP early
  * in the football season, then the CFP committee once it starts. The rankings endpoints have
@@ -394,7 +427,9 @@ function applyGroups(lg, raw, extraRaw) {
     }
     // A bucket with no roster: anything in the feed that is in none of the trees above.
     // In college basketball that is the D2/D3/NAIA opponents the D1 feed carries.
-    if (cg.unknown) {
+    // ...unless an `extra` already created a group with that id, which Div 2 now does for
+    // football. Two chips both reading "Div 2" would be absurd; the stragglers just join it.
+    if (cg.unknown && !groups.some(g => g.id === cg.unknown.id)) {
       groups.push({ id: cg.unknown.id, name: cg.unknown.label, title: cg.unknown.title, teams: [] });
     }
   } else {
@@ -442,6 +477,11 @@ function seedDefaultFilters(lg) {
 
 // Whether the user has narrowed this league themselves. Seeding a default-off group (FCS)
 // must not make the summary claim they filtered something.
+// Is this chip switched on? 'all' means every chip, which is how a fresh league starts.
+function chipOn(lg, id) {
+  const f = filtersFor(lg);
+  return f.has('all') || f.has(id);
+}
 const userFiltered = lg => !!lget(lg, 'filters_touched', false);
 function markFiltered(lg) { lset(lg, 'filters_touched', true); }
 
@@ -453,7 +493,7 @@ async function loadGroups(lg) {
   const cached = lget(lg, 'groups', null);
   // A cache written before this league gained an extra tree (FCS) has no `extra`, and would
   // otherwise keep that chip missing for a week. Treat it as stale.
-  const wantsExtra = (((LEAGUES[lg].collegeGroups || {}).extra) || []).length > 0;
+  const wantsExtra = (((LEAGUES[lg].collegeGroups || {}).extra) || []).some(e => e.param);
   const usable = cached && cached.raw && (!wantsExtra || cached.extra);
   if (usable && Date.now() - cached.at < GROUPS_TTL_MS) {
     applyGroups(lg, cached.raw, cached.extra);
@@ -463,7 +503,11 @@ async function loadGroups(lg) {
   groupsLoading.add(lg);
   try {
     const L = LEAGUES[lg];
-    const extras = (L.collegeGroups && L.collegeGroups.extra) || [];
+    // Only extras that name their own tree. An extra WITHOUT a `param` (sub-D1 basketball,
+    // which has no usable standings endpoint) must be skipped here: standingsUrl falls back
+    // to the league's own param, so asking for it returned the whole of Division I and
+    // loaded it into the Div 2 bucket — every D1 team then filtered as Div 2.
+    const extras = ((L.collegeGroups && L.collegeGroups.extra) || []).filter(e => e.param);
     const [raw, ...extraTrees] = await Promise.all([
       ESPN.fetchGroups(L),
       ...extras.map(e => ESPN.fetchGroups(L, e.param).catch(() => [])),
@@ -516,7 +560,15 @@ function toggleFilter(lg, key) {
   lset(lg, 'filters_v2', [...f]);
   markFiltered(lg);
   renderFilters();
-  render();
+  // Most chips only hide games we already hold, so a re-render is enough. A chip with its
+  // own FEED is different: its games were never fetched, so without this they do not appear
+  // until the next poll comes round a minute later — which reads as the chip being broken.
+  if (feedChip(lg, key)) refresh(); else render();
+}
+
+// Does this chip control a division that is fetched separately?
+function feedChip(lg, key) {
+  return (((LEAGUES[lg].collegeGroups || {}).extra) || []).some(ex => ex.feed && ex.id === key);
 }
 function resetFilters(lg) {
   filterState[lg] = new Set(['all']);
@@ -875,6 +927,15 @@ async function fetchLeague(lg) {
     opt.date = selectedDate || localDateKey();
   }
   const data = await ESPN.fetchJson(ESPN.scoreboardUrl(L, opt));
+  // Divisions that live on their own feed. Only fetched while their chip is on, so the
+  // common case costs nothing — but without this their games are simply absent from the app.
+  const extraFeeds = ((L.collegeGroups || {}).extra || []).filter(ex => ex.feed && chipOn(lg, ex.id));
+  const extraEvents = (await Promise.all(extraFeeds.map(async ex => {
+    try {
+      const d = await ESPN.fetchJson(ESPN.scoreboardUrl(L, { ...opt, group: ex.feed }));
+      return d.events || [];
+    } catch { return []; }          // a missing division must not break the main board
+  }))).flat();
   const cal = ESPN.parseCalendar(L, data);
   if (L.calendar === 'week') {
     weekBlocks[lg] = cal.blocks;
@@ -886,7 +947,10 @@ async function fetchLeague(lg) {
     // day with games, so it is only ever used as a hint and never as "today".
     if (cal.served && !servedDate) servedDate = cal.served;
   }
-  return (data.events || []).map(ev => ESPN.parseEvent(L, ev, oddsCache)).filter(Boolean);
+  const seen = new Set();
+  return [...(data.events || []), ...extraEvents]
+    .filter(ev => !seen.has(String(ev.id)) && seen.add(String(ev.id)))
+    .map(ev => ESPN.parseEvent(L, ev, oddsCache)).filter(Boolean);
 }
 
 async function refresh() {
@@ -909,6 +973,7 @@ async function refresh() {
     games = DEMO ? applyDemo(out) : out;
     markRegional(games);
     rememberPlayers(games);
+    rememberTeams(games);
     store.set('odds', oddsCache);
     lastFetched = new Date();
     byId('demo-badge').hidden = !DEMO;
@@ -1028,9 +1093,12 @@ function statusHtml(g) {
 
 function teamHtml(t, g, opponent) {
   const loser = g.state === 'post' && t.score < opponent.score;
+  // Exactly the college football app's markup: the rank reads normally, with the level as a
+  // small grey tag UNDERNEATH it. Not "FCS #10" inline — that was wrong and is not what the
+  // other app does.
   const ri = rankInfo(g.league, t);
   const rank = ri
-    ? `<span class="rank${ri.level ? ' lvl' : ''}">${ri.level ? `${esc(ri.level)} ` : ''}#${ri.rank}</span>`
+    ? `<span class="rank${ri.level ? ' lvl' : ''}">#${ri.rank}${ri.level ? `<small>${esc(ri.level)}</small>` : ''}</span>`
     : '<span class="rank"></span>';
   return `<div class="team${loser ? ' loser' : ''}">
     <img src="${esc(t.logo)}" alt="" loading="lazy">

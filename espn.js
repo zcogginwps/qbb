@@ -26,7 +26,10 @@ const ESPN = (() => {
   // local time and do not fight it.
   function scoreboardUrl(L, opt = {}) {
     let u = `${SITE}/${L.sport}/${L.slug}/scoreboard?limit=400`;
-    if (L.groups) u += `&groups=${L.groups}`;
+    // One group per request. `groups=90,35` is rejected outright (not JSON, not an error
+    // object — the response simply is not parseable), so extra divisions mean extra calls.
+    const grp = opt.group || L.groups;
+    if (grp) u += `&groups=${grp}`;
     if (opt.week) u += `&seasontype=${opt.seasontype || 2}&week=${opt.week}`;
     else if (opt.date) u += `&dates=${opt.date}`;
     return u;
