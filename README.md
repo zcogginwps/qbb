@@ -17,6 +17,9 @@ Claude Code sandbox and it caches, which means debugging a stale file.
 
 - `?demo` fakes a mid-evening slate across every selected league, so the ordering can be seen on
   a day with no games.
+- `?demo=alerts` stages one card per indicator — both flashing alerts, every edge, both finals
+  and the delayed and new-game states — through the real flag and render path, so the whole set
+  can be checked on a day when nothing qualifies. Nothing is faked downstream of `flagsFor()`.
 - `?demo=shuffle` also nudges scores every few seconds, to watch cards trade places.
 - `?date=YYYYMMDD` opens a particular day.
 

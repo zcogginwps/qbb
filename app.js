@@ -9,13 +9,16 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
 const REORDER_MS = 1500;
 const DEMO = new URLSearchParams(location.search).has('demo');
 const DEMO_SHUFFLE = new URLSearchParams(location.search).get('demo') === 'shuffle';
+// ?demo=alerts stages one card per indicator, through the real flag and render path, so the
+// whole set can be seen on a day when nothing qualifies.
+const DEMO_ALERTS = new URLSearchParams(location.search).get('demo') === 'alerts';
 
 /* ---------- storage ----------
  * GitHub Pages serves every QBB app from the same origin, so localStorage is shared with the
@@ -2379,7 +2382,48 @@ setInterval(() => document.body.classList.toggle('pulse'), FLASH_MS / 2);
  * Fakes a mid-evening slate so the ordering can be seen on a day with no games. Real teams,
  * only states change. Build this early: almost all UI testing goes through it.
  */
+/* One card per indicator, built out of whatever games the board has. Everything goes through
+ * flagsFor() and the normal renderer — nothing is faked downstream — so if a card here looks
+ * right, the real thing is right. */
+function applyAlertDemo(list) {
+  const pool = list.filter(g => !isBoard(g) && LEAGUES[g.league].clock === 'down');
+  if (pool.length < 6) return list;
+  const out = pool.slice(0, 13).map(g => ({ ...g, home: { ...g.home }, away: { ...g.away } }));
+  const live = (g, period, clock) => {
+    g.state = 'in'; g.statusName = 'STATUS_IN_PROGRESS'; g.statusDetail = '';
+    g.period = period; g.clock = clock;
+    g.displayClock = `${Math.floor(clock / 60)}:${String(clock % 60).padStart(2, '0')}`;
+  };
+  const score = (g, away, home) => { g.away.score = away; g.home.score = home; };
+  const line = (g, favHome, pts) => { g.fav = { favId: favHome ? g.home.id : g.away.id, points: pts, prob: null, details: 'demo' }; };
+  const sit = g => { g.situation = { downDistance: '3rd & 4', ball: 'OPP 22', redZone: true }; g.poss = g.away.id; };
+  const peak = (g, teamHome, lead) => { peakLeads[g.id] = { teamId: teamHome ? g.home.id : g.away.id, lead, at: Date.now() }; delete comebackState[g.id]; };
+
+  // 1 flashing blue: Tier 1, late.          2 flashing red: big favourite losing, Q4.
+  live(out[0], 4, 95);  score(out[0], 24, 21); line(out[0], true, 3);  sit(out[0]);
+  live(out[1], 4, 420); score(out[1], 28, 21); line(out[1], true, 14);
+  // 3 BOTH, so the card alternates between the two colours.
+  live(out[2], 4, 60);  score(out[2], 27, 24); line(out[2], true, 17); sit(out[2]);
+  // 4 upset watch (same as the alert, earlier).   5 blowout watch (close line, up 3 scores).
+  live(out[3], 2, 300); score(out[3], 21, 14); line(out[3], true, 14);
+  live(out[4], 3, 500); score(out[4], 10, 35); line(out[4], true, 3);
+  // 6 comeback watch: was 24 down, now within a score.
+  live(out[5], 3, 400); score(out[5], 28, 24); line(out[5], true, 3); peak(out[5], true, 24);
+  // 7 ranked close game needs two ranked teams; only fires if this pair happens to be ranked.
+  if (out[6]) { live(out[6], 2, 600); score(out[6], 17, 14); line(out[6], true, 2); }
+  // 8-11 the finals.
+  if (out[7]) { out[7].state = 'post'; score(out[7], 31, 28); line(out[7], true, 14); }            // upset
+  if (out[8]) { out[8].state = 'post'; score(out[8], 35, 31); line(out[8], true, 3); peak(out[8], false, 21); } // comeback win
+  if (out[9]) { out[9].state = 'post'; score(out[9], 24, 28); line(out[9], true, 21); }            // close call
+  if (out[10]) { out[10].state = 'post'; score(out[10], 7, 52); line(out[10], true, 10); }         // blowout win
+  // 12 delayed, 13 new game.
+  if (out[11]) { live(out[11], 2, 500); score(out[11], 14, 14); out[11].statusName = 'STATUS_DELAYED'; out[11].statusDetail = 'Lightning'; }
+  if (out[12]) { live(out[12], 1, 880); score(out[12], 0, 0); }
+  return out;
+}
+
 function applyDemo(list) {
+  if (DEMO_ALERTS) return applyAlertDemo(list);
   const out = list.map(g => isBoard(g)
     ? { ...g, players: g.players.map(p => ({ ...p })) }
     : { ...g, home: { ...g.home }, away: { ...g.away } });
