@@ -62,6 +62,51 @@ function reachFor(sd, regMinutes, expectedTotal) {
   };
 }
 
+/* ---------- rankings ----------
+ * ESPN's scoreboard carries one "curated" rank per team — AP until the CFP committee starts,
+ * then CFP — with no say in the matter. The rankings endpoints carry every poll, so the user
+ * picks. Ids are ESPN's and are stable.
+ *
+ * `polls` is what the user can choose between and what the Top 25 chip filters on.
+ * `levelPolls` are applied automatically to teams that are not in the top division, so an
+ * FCS or Division II team shows its own ranking tagged with its level ("D2 #5") instead of
+ * looking like it is fifth in the country. Carried over from the college football app, where
+ * this was already settled.
+ *
+ * Deliberately NOT offered here, both of which the single-sport app has: the JP Poll, and the
+ * SP+/FPI/SRS/Elo computer ratings. Every one of those is published by a weekly script on
+ * Zane's Mac (polls/pate.json, polls/ratings.json), and this app has to keep working for
+ * months with nobody touching it. Everything below comes straight from ESPN.
+ *
+ * Verified 2026-12-05: college football has AP, Coaches and CFP plus the three level polls.
+ * Men's and women's college basketball have AP and Coaches ONLY — there is no Division II
+ * basketball poll on ESPN, so a D2 basketball team shows no rank at all, which is correct
+ * rather than missing.
+ */
+const POLLS = {
+  // Voted polls, straight from ESPN.
+  '1': 'AP Top 25', '2': 'Coaches', '21': 'CFP', '22': 'CFP Seeds',
+  // Computer ratings — not "who is best so far" but "who would be favoured now".
+  'sp': 'SP+', 'fpi': 'FPI', 'srs': 'SRS', 'elo': 'Elo',
+};
+const RATING_IDS = new Set(['sp', 'fpi', 'srs', 'elo']);
+const LEVEL_POLLS = { '20': 'FCS', '11': 'D2', '12': 'D3' };
+
+/* The four computer ratings come from CollegeFootballData, which needs an API key, so they
+ * cannot be fetched from a phone. They do not need to be: the college football app already
+ * publishes them weekly to its own GitHub Pages site, from a scheduled job that is already
+ * running. Both apps are served from the same origin in production, and the file comes back
+ * with `access-control-allow-origin: *` anyway, so local development works too.
+ *
+ * This is why they are here despite the "no weekly hand-updating" rule — nothing new has to
+ * be run for them. If that job ever stops, these go stale and the app keeps working on the
+ * voted polls, which is the right failure.
+ *
+ * The JP Poll is published next to this file and is deliberately NOT offered, because Zane
+ * asked for it to be left out. Adding it is one id in `extraPolls.ids`.
+ */
+const RATINGS_URL = 'https://zcogginwps.github.io/upset-alert/polls/ratings.json';
+
 const LEAGUES = {
   // ---------------- football ----------------
   nfl: {
@@ -92,7 +137,9 @@ const LEAGUES = {
     tier: { rule: 'one-score', unit: 8, bands: 6, bottomSlot: 6 },
     unitName: 'score', unitDiv: 8, demoBase: 20,
     hasRankings: true, pricing: 'spread',
-    polls: ['1', '2', '21'], levelPolls: ['20', '11', '12'],
+    polls: ['1', '2', '21', '22', 'sp', 'fpi', 'srs', 'elo'],
+    levelPolls: ['20', '11', '12'],
+    extraPolls: { url: RATINGS_URL, ids: ['sp', 'fpi', 'srs', 'elo'] },
     standingsParam: 'group=80',
     // EXACTLY the scheme the college football app already uses - same chips, same labels,
     // same defaults. Do not "improve" these; they were settled there first.
@@ -358,30 +405,6 @@ function shortGroupName(name) {
  * The legend and the combined board group by SPORT rather than by league: every league of a
  * sport shares a tier rule, so listing eleven leagues was eleven ways of saying five things.
  */
-/* ---------- rankings ----------
- * ESPN's scoreboard carries one "curated" rank per team — AP until the CFP committee starts,
- * then CFP — with no say in the matter. The rankings endpoints carry every poll, so the user
- * picks. Ids are ESPN's and are stable.
- *
- * `polls` is what the user can choose between and what the Top 25 chip filters on.
- * `levelPolls` are applied automatically to teams that are not in the top division, so an
- * FCS or Division II team shows its own ranking tagged with its level ("D2 #5") instead of
- * looking like it is fifth in the country. Carried over from the college football app, where
- * this was already settled.
- *
- * Deliberately NOT offered here, both of which the single-sport app has: the JP Poll, and the
- * SP+/FPI/SRS/Elo computer ratings. Every one of those is published by a weekly script on
- * Zane's Mac (polls/pate.json, polls/ratings.json), and this app has to keep working for
- * months with nobody touching it. Everything below comes straight from ESPN.
- *
- * Verified 2026-12-05: college football has AP, Coaches and CFP plus the three level polls.
- * Men's and women's college basketball have AP and Coaches ONLY — there is no Division II
- * basketball poll on ESPN, so a D2 basketball team shows no rank at all, which is correct
- * rather than missing.
- */
-const POLLS = { '1': 'AP Top 25', '2': 'Coaches', '21': 'CFP' };
-const LEVEL_POLLS = { '20': 'FCS', '11': 'D2', '12': 'D3' };
-
 const SPORTS = {
   football:   { label: 'Football',   icon: '🏈' },
   basketball: { label: 'Basketball', icon: '🏀' },

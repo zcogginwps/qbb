@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -350,8 +350,22 @@ async function loadRankings(lg, force) {
   if (!force && Date.now() - R.at < RANKINGS_TTL_MS && pollsLoaded(lg)) return;
   rankingsLoading.add(lg);
   try {
-    const allowed = [...(L.polls || []), ...(L.levelPolls || [])];
+    // ESPN's own ids only; the ratings come from their own file below.
+    const extra = L.extraPolls || { ids: [] };
+    const allowed = [...(L.polls || []), ...(L.levelPolls || [])]
+      .filter(id => !extra.ids.includes(id));
     const polls = await ESPN.fetchRankings(L, allowed);
+    if (extra.url) {
+      try {
+        const data = await ESPN.fetchJson(`${extra.url}?t=${Math.floor(Date.now() / 6e5)}`);
+        for (const [id, p] of Object.entries(data.polls || {})) {
+          if (!extra.ids.includes(id)) continue;
+          const ranks = {};
+          for (const x of p.ranks || []) if (x.id && x.rank) ranks[String(x.id)] = x.rank;
+          if (Object.keys(ranks).length) polls[id] = ranks;
+        }
+      } catch { /* optional: the voted polls still stand */ }
+    }
     if (Object.keys(polls).length) {
       rankings[lg] = { at: Date.now(), polls };
       lset(lg, 'ranks', rankings[lg]);
@@ -370,8 +384,13 @@ function rankInfo(lg, t) {
     // Nothing loaded yet: ESPN's own curated rank is better than a blank card.
     return t.curated ? { rank: t.curated, level: '' } : null;
   }
+  /* The fallback is POLL-level, never per team. Falling back per team meant that with the
+   * CFP selected, a team the committee had not ranked quietly picked up its AP number — so
+   * Boise State and Liberty showed as ranked under a poll that does not rank them. If the
+   * chosen poll is loaded, its answer is the answer, including "not ranked". */
   const sel = selectedPoll[lg] || (L.polls || [])[0];
-  const main = (polls[sel] || {})[t.id] || (polls[(L.polls || [])[0]] || {})[t.id];
+  const poll = polls[sel] || polls[(L.polls || [])[0]];
+  const main = poll ? poll[t.id] : null;
   if (main) return { rank: main, level: '' };
   // Only look at the level polls for teams that are NOT in the top division — otherwise an
   // unranked Power 4 team would pick up an FCS ranking that happens to share an id space.
@@ -1693,15 +1712,23 @@ function renderPanelPolls() {
       const L = LEAGUES[lg];
       const sel = selectedPoll[lg];
       const have = (rankings[lg] || {}).polls || {};
-      return `<h3 class="panel-head-sm">${esc(L.label)}</h3>
-        <ul class="toggle-list">${(L.polls || []).map(id => {
-          const on = id === sel, loaded = !!have[id];
-          return `<li data-poll="${esc(id)}" data-polllg="${esc(lg)}">
-            <span class="radio${on ? ' on' : ''}"></span>
-            <span class="grow"><span class="t-name">${esc(POLLS[id] || id)}</span>
-              <span class="t-sub">${loaded ? `${Object.keys(have[id]).length} teams ranked` : 'not published right now'}</span></span>
-          </li>`;
-        }).join('')}</ul>`;
+      const row = id => {
+        const on = id === sel, loaded = !!have[id];
+        return `<li data-poll="${esc(id)}" data-polllg="${esc(lg)}">
+          <span class="radio${on ? ' on' : ''}"></span>
+          <span class="grow"><span class="t-name">${esc(POLLS[id] || id)}</span>
+            <span class="t-sub">${loaded ? `${Object.keys(have[id]).length} teams ranked` : 'not published right now'}</span></span>
+        </li>`;
+      };
+      const ids = L.polls || [];
+      const voted = ids.filter(id => !RATING_IDS.has(id));
+      const rated = ids.filter(id => RATING_IDS.has(id));
+      // Split the way the college football app splits them: a voted poll is an opinion about
+      // what has happened, a rating is a prediction about what would happen.
+      return `<h3 class="panel-head-sm">${esc(L.label)}</h3>`
+        + (voted.length ? `<p class="panel-sub">Voted polls</p><ul class="toggle-list">${voted.map(row).join('')}</ul>` : '')
+        + (rated.length ? `<p class="panel-sub">Ratings \u2014 who would be favoured</p>
+             <ul class="toggle-list">${rated.map(row).join('')}</ul>` : '');
     }).join('');
 }
 

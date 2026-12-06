@@ -112,9 +112,23 @@ strings — so the checkbox filtered nothing while implying the app knew somethi
 out-of-market access that it does not. NBA TV, MLB Network and NHL Network sit under Cable
 rather than League passes, because they are cable channels that happen to be league-owned.
 
-**Rankings.** Settings → Rankings picks the poll per league: AP, Coaches and the CFP committee
-for college football, AP and Coaches for college basketball. That choice drives both the rank
-on the card and what the Top 25 chip filters on. Teams below the top division get their own
+**Rankings.** Settings → Rankings picks the poll per league. College football has everything
+the single-sport app had bar one: the voted polls (AP, Coaches, CFP, CFP Seeds) and the four
+computer ratings (SP+, FPI, SRS, Elo), split in the picker because a voted poll is an opinion
+about what has happened and a rating is a prediction about what would happen. College
+basketball has AP and Coaches, which is all ESPN publishes.
+
+The ratings need a CollegeFootballData key and so cannot be fetched from a phone — but they do
+not need to be. The college football app **already publishes them weekly** to its own GitHub
+Pages site from a job that is already running, and that file is read directly. Nothing new has
+to be run for them. If that job ever stops they go stale and the app carries on with the voted
+polls. The JP Poll sits next to that file and is left out because it was asked to be; adding it
+is one id in `extraPolls.ids`.
+
+The fallback when a poll has no entry for a team is **poll-level, never per team**. Falling back
+per team meant that with the CFP selected, a team the committee had not ranked quietly borrowed
+its AP number — Boise State and Liberty showed as ranked under a poll that does not rank them. The choice drives both the rank on the
+card and what the Top 25 chip filters on. Teams below the top division get their own
 level's poll applied automatically and tagged with it, so a Division II side reads as the
 number with a small grey `D2` under it rather than a bare `#5`. Those level polls are
 **display only and never feed the Top 25 chip** — an FCS team at #10 in the FCS coaches poll

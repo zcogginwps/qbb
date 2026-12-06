@@ -224,6 +224,11 @@ select {
 .meta .note { font-size: 11px; color: var(--accent); font-weight: 700; }
 .meta .tv { margin-left: auto; font-weight: 600; }
 .meta .bases { font-size: 11px; font-weight: 700; color: var(--text); }
+.panel-sub {
+  margin: 14px 0 5px; font-size: 11px; font-weight: 800; letter-spacing: .7px;
+  text-transform: uppercase; color: var(--muted);
+}
+
 /* A rank below the top division: the number reads normally, with a small grey tag under it
    saying FCS or D2. Copied from the college football app, which is where it was settled. */
 .team .rank.lvl {
