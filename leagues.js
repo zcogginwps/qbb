@@ -92,6 +92,7 @@ const LEAGUES = {
     tier: { rule: 'one-score', unit: 8, bands: 6, bottomSlot: 6 },
     unitName: 'score', unitDiv: 8, demoBase: 20,
     hasRankings: true, pricing: 'spread',
+    polls: ['1', '2', '21'], levelPolls: ['20', '11', '12'],
     standingsParam: 'group=80',
     // EXACTLY the scheme the college football app already uses - same chips, same labels,
     // same defaults. Do not "improve" these; they were settled there first.
@@ -134,6 +135,7 @@ const LEAGUES = {
     reach: reachFor(13.46, 40, 148),   // the calibrated originals: cap 10, floor 6, 1.5/min
     unitName: 'poss', unitDiv: 3, demoBase: 62,
     hasRankings: true, pricing: 'spread',
+    polls: ['1', '2'], levelPolls: [],   // ESPN publishes no D2/D3 basketball poll
     standingsParam: 'group=50',
     // 32 conferences is far too many chips. These five get their own and the rest roll into
     // Mid-Major. Basketball conference ids - they do NOT match football's (8 is the Big 12
@@ -160,6 +162,7 @@ const LEAGUES = {
     reach: reachFor(17.10, 40, 130),
     unitName: 'poss', unitDiv: 3, demoBase: 55,
     hasRankings: true, pricing: 'none',   // only ~13% of games are priced
+    polls: ['1', '2'], levelPolls: [],   // ESPN publishes no D2/D3 basketball poll
     standingsParam: 'group=50',
     // Verified: the women's conference ids are identical to the men's.
     collegeGroups: {
@@ -328,6 +331,30 @@ function shortGroupName(name) {
  * The legend and the combined board group by SPORT rather than by league: every league of a
  * sport shares a tier rule, so listing eleven leagues was eleven ways of saying five things.
  */
+/* ---------- rankings ----------
+ * ESPN's scoreboard carries one "curated" rank per team — AP until the CFP committee starts,
+ * then CFP — with no say in the matter. The rankings endpoints carry every poll, so the user
+ * picks. Ids are ESPN's and are stable.
+ *
+ * `polls` is what the user can choose between and what the Top 25 chip filters on.
+ * `levelPolls` are applied automatically to teams that are not in the top division, so an
+ * FCS or Division II team shows its own ranking tagged with its level ("D2 #5") instead of
+ * looking like it is fifth in the country. Carried over from the college football app, where
+ * this was already settled.
+ *
+ * Deliberately NOT offered here, both of which the single-sport app has: the JP Poll, and the
+ * SP+/FPI/SRS/Elo computer ratings. Every one of those is published by a weekly script on
+ * Zane's Mac (polls/pate.json, polls/ratings.json), and this app has to keep working for
+ * months with nobody touching it. Everything below comes straight from ESPN.
+ *
+ * Verified 2026-12-05: college football has AP, Coaches and CFP plus the three level polls.
+ * Men's and women's college basketball have AP and Coaches ONLY — there is no Division II
+ * basketball poll on ESPN, so a D2 basketball team shows no rank at all, which is correct
+ * rather than missing.
+ */
+const POLLS = { '1': 'AP Top 25', '2': 'Coaches', '21': 'CFP' };
+const LEVEL_POLLS = { '20': 'FCS', '11': 'D2', '12': 'D3' };
+
 const SPORTS = {
   football:   { label: 'Football',   icon: '🏈' },
   basketball: { label: 'Basketball', icon: '🏀' },
@@ -340,33 +367,132 @@ const sportOf = key => SPORTS[(LEAGUES[key] || {}).sport] || { label: '', icon: 
 
 /* ---------- television ----------
  * What the user can own. A game is "televised for you" when at least one of the networks
- * ESPN lists for it falls in a package you have checked.
+ * ESPN lists for it falls in a SERVICE you have checked.
  *
- * These buckets come from a survey of every network string ESPN returned across all eleven
- * leagues (2,500+ games, 193 distinct strings, 2026-12-03). They are necessarily approximate:
- * ESPN's strings are free text, regional sports networks alone account for dozens of them,
- * and new ones appear. A string that matches nothing lands in `other`, so an unrecognised
- * network can never silently hide a game you could actually watch.
+ * Two levels, because one was wrong. A single "League passes" checkbox claimed you had all
+ * of them: tick it because you buy MLB.TV and the board starts showing you NHL games you
+ * cannot watch. Same for regional sports networks, where you have exactly one, and for cable
+ * tiers. So each group now expands into the individual services, and the group checkbox is
+ * a convenience that ticks all of them at once.
  *
- * `on` is what a new user starts with: ordinary television, so switching the filter on does
- * something sensible before you have told it anything about yourself.
+ * Buckets come from a survey of every network string ESPN returns across all fourteen
+ * leagues (193 distinct strings on 2026-12-03, re-run across five sample days 2026-12-05).
+ * They are necessarily approximate: the strings are free text and new ones appear. Anything
+ * unmatched lands in `otherstream`, so an unrecognised network can never silently hide a
+ * game you could actually watch.
+ *
+ * `on` is what a new user starts with: ordinary television.
+ *
+ * NFL Sunday Ticket is deliberately absent. ESPN never emits it — zero sightings in 650
+ * network strings — so the checkbox filtered nothing and only implied the app knew something
+ * about out-of-market access that it does not. Regional NFL availability is handled by the
+ * "regional" tag on the card instead.
+ *
+ * NBA TV, MLB Network and NHL Network sit under Cable, not League passes. They are cable
+ * channels that happen to be league-owned; lumping them in with the out-of-market passes
+ * meant ticking MLB.TV also claimed you had MLB Network.
  */
-const TV_PACKAGES = [
-  { key: 'broadcast', label: 'Broadcast TV',        sub: 'ABC, CBS, NBC, Fox, CW',               on: true },
-  { key: 'cable',     label: 'Cable sports',        sub: 'ESPN, ESPN2, FS1, TNT, USA, CBSSN',    on: true },
-  { key: 'confnet',   label: 'Conference networks', sub: 'Big Ten Network, SEC Network, ACCN',   on: true },
-  { key: 'rsn',       label: 'Regional sports',     sub: 'NESN, SNY, MASN, Marquee, MSG',        on: true },
-  { key: 'espnplus',  label: 'ESPN+',               sub: 'also SECN+, ACCNX, B1G+, MW+',         on: false },
-  { key: 'peacock',   label: 'Peacock',             sub: 'Premier League, some NFL and WNBA',    on: false },
-  { key: 'paramount', label: 'Paramount+',          sub: 'Champions League, some NFL',           on: false },
-  { key: 'prime',     label: 'Prime Video',         sub: 'Thursday night NFL, some NBA and NHL', on: false },
-  { key: 'appletv',   label: 'Apple TV',            sub: 'essentially every MLS match',          on: false },
-  { key: 'netflix',   label: 'Netflix',             sub: 'occasional NFL',                       on: false },
-  { key: 'max',       label: 'HBO Max',             sub: 'some NHL and NBA',                     on: false },
-  { key: 'disney',    label: 'Disney+',             sub: 'simulcasts of ESPN games',             on: false },
-  { key: 'sunday',    label: 'NFL Sunday Ticket',   sub: 'out-of-market Sunday NFL',             on: false },
-  { key: 'leaguepass',label: 'League passes',       sub: 'NBA League Pass, MLB.TV, NHL, WNBA',   on: false },
-  { key: 'teamapp',   label: 'Team apps & direct',  sub: 'Twins.TV, Bucks App, Victory+',        on: false },
-  { key: 'other',     label: 'Other streaming',     sub: 'FloSports, YouTube, DAZN, BallerTV',   on: false },
+const TV_GROUPS = [
+  { key: 'broadcast', label: 'Broadcast TV', sub: 'Free over the air', on: true, services: [
+    { key: 'abc', label: 'ABC' }, { key: 'cbs', label: 'CBS' }, { key: 'nbc', label: 'NBC' },
+    { key: 'fox', label: 'Fox' }, { key: 'cw', label: 'The CW' },
+    { key: 'spanish', label: 'Spanish language', sub: 'Telemundo, Universo, Univision, Fox Deportes' },
+    { key: 'localtv', label: 'Local stations', sub: 'call-sign channels like KJZZ-TV' },
+  ]},
+  { key: 'cable', label: 'Cable sports', sub: 'What your TV package carries', on: true, services: [
+    { key: 'espn', label: 'ESPN family', sub: 'ESPN, ESPN2, ESPNU, ESPNEWS' },
+    { key: 'fs', label: 'FS1 / FS2' },
+    { key: 'turner', label: 'TNT / TBS / truTV' },
+    { key: 'usa', label: 'USA Network' },
+    { key: 'cbssn', label: 'CBS Sports Network' },
+    { key: 'nbcsn', label: 'NBC Sports Network' },
+    { key: 'golfch', label: 'Golf Channel' },
+    { key: 'nflnet', label: 'NFL Network' },
+    { key: 'mlbnet', label: 'MLB Network' },
+    { key: 'nhlnet', label: 'NHL Network' },
+    { key: 'nbatv', label: 'NBA TV' },
+  ]},
+  { key: 'confnet', label: 'Conference networks', sub: 'Carriage varies a lot by provider', on: true, services: [
+    { key: 'btn', label: 'Big Ten Network' },
+    { key: 'secn', label: 'SEC Network' },
+    { key: 'accn', label: 'ACC Network' },
+    { key: 'pac12', label: 'Pac-12 Network' },
+    { key: 'confother', label: 'Smaller conference feeds', sub: 'MEAC, Summit League, Patriot League, NEC' },
+  ]},
+  { key: 'rsn', label: 'Regional sports', sub: 'You get the one for your area', on: true, services: [
+    { key: 'bally', label: 'FanDuel Sports / Bally' },
+    { key: 'nbcregional', label: 'NBC Sports regional', sub: 'Bay Area, Philadelphia, Boston, California' },
+    { key: 'sportsnet', label: 'SportsNet', sub: 'including SNY, SNLA, Root Sports' },
+    { key: 'nesn', label: 'NESN' },
+    { key: 'msg', label: 'MSG / MSGSN' },
+    { key: 'yes', label: 'YES Network' },
+    { key: 'masn', label: 'MASN' },
+    { key: 'marquee', label: 'Marquee Sports' },
+    { key: 'chsn', label: 'Chicago Sports Network' },
+    { key: 'monumental', label: 'Monumental / MNMT' },
+    { key: 'altitude', label: 'Altitude' },
+    { key: 'spacecity', label: 'Space City Home Network' },
+    { key: 'spectrum', label: 'Spectrum SportsNet' },
+    { key: 'scripps', label: 'Scripps Sports' },
+    { key: 'midco', label: 'Midco Sports' },
+    { key: 'rsnother', label: 'Other regional', sub: 'anything else local' },
+  ]},
+  { key: 'espnplus', label: 'ESPN+', sub: 'also SECN+, ACCNX, B1G+, MW+', on: false, services: [] },
+  { key: 'peacock', label: 'Peacock', sub: 'Premier League, some NFL and WNBA', on: false, services: [] },
+  { key: 'paramount', label: 'Paramount+', sub: 'Champions League, some NFL', on: false, services: [] },
+  { key: 'prime', label: 'Prime Video', sub: 'Thursday night NFL, some NBA and NHL', on: false, services: [] },
+  { key: 'appletv', label: 'Apple TV', sub: 'and the MLS Season Pass add-on', on: false, services: [
+    { key: 'appletvbase', label: 'Apple TV' },
+    { key: 'mlspass', label: 'MLS Season Pass', sub: 'a separate add-on' },
+  ]},
+  { key: 'netflix', label: 'Netflix', sub: 'occasional NFL', on: false, services: [] },
+  { key: 'max', label: 'HBO Max', sub: 'some NHL and NBA', on: false, services: [] },
+  { key: 'disney', label: 'Disney+', sub: 'simulcasts of ESPN games', on: false, services: [] },
+  { key: 'leaguepass', label: 'League passes', sub: 'Each one is bought separately', on: false, services: [
+    { key: 'mlbtv', label: 'MLB.TV' },
+    { key: 'nbapass', label: 'NBA League Pass' },
+    { key: 'nhlpass', label: 'NHL Power Play' },
+    { key: 'wnbapass', label: 'WNBA League Pass' },
+    { key: 'nflplus', label: 'NFL+' },
+  ]},
+  { key: 'teamapp', label: 'Team apps & direct', sub: 'A club selling straight to you', on: false, services: [
+    { key: 'mlbteam', label: 'MLB team services', sub: 'Twins.TV, Padres.TV, Reds.TV and the rest' },
+    { key: 'nbateam', label: 'NBA team services', sub: 'MavsTV, Jazz+, Thunder App' },
+    { key: 'nhlteam', label: 'NHL team services', sub: 'Victory+, Mammoth+' },
+    { key: 'wnbateam', label: 'WNBA team services', sub: 'Liberty Live, Merc+' },
+  ]},
+  { key: 'other', label: 'Other streaming', sub: 'Everything else, and the catch-all', on: false, services: [
+    { key: 'youtube', label: 'YouTube' },
+    { key: 'flosports', label: 'FloSports' },
+    { key: 'dazn', label: 'DAZN' },
+    { key: 'otherstream', label: 'Anything unrecognised', sub: 'so a new network cannot silently hide a game' },
+  ]},
 ];
-const TV_DEFAULT = TV_PACKAGES.filter(p => p.on).map(p => p.key);
+
+// A group with no sub-services is its own single service, keyed the same, so everything
+// downstream can work in services only and never special-case the simple ones.
+for (const g of TV_GROUPS) if (!g.services.length) g.services = [{ key: g.key, label: g.label }];
+for (const g of TV_GROUPS) for (const sv of g.services) sv.group = g.key;
+
+/* A service defaults to its group's `on`, with one deliberate exception: the catch-all is
+ * always on. Without that, an unrecognised network string would silently hide a game the
+ * user can watch the moment the TV filter is switched on — which is exactly the failure the
+ * catch-all exists to prevent, and which the previous version got wrong by putting it inside
+ * a group that was off by default. */
+for (const g of TV_GROUPS) for (const sv of g.services) {
+  if (sv.on === undefined) sv.on = sv.key === 'otherstream' ? true : g.on;
+}
+
+const TV_SERVICES = TV_GROUPS.flatMap(g => g.services);
+const TV_SERVICE = Object.fromEntries(TV_SERVICES.map(sv => [sv.key, sv]));
+const TV_DEFAULT = TV_SERVICES.filter(sv => sv.on).map(sv => sv.key);
+// Old saved settings stored GROUP keys. Expand any that survive into their services.
+function tvMigrate(saved) {
+  const out = new Set();
+  for (const k of saved || []) {
+    if (TV_SERVICE[k]) { out.add(k); continue; }
+    const g = TV_GROUPS.find(x => x.key === k);
+    if (g) for (const sv of g.services) out.add(sv.key);
+  }
+  return [...out];
+}

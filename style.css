@@ -224,6 +224,41 @@ select {
 .meta .note { font-size: 11px; color: var(--accent); font-weight: 700; }
 .meta .tv { margin-left: auto; font-weight: 600; }
 .meta .bases { font-size: 11px; font-weight: 700; color: var(--text); }
+/* A level tag on a rank: "D2 #5" rather than "#5", which would read as fifth in the country. */
+.team .rank.lvl { font-size: 10px; letter-spacing: .2px; }
+
+/* Radio, for choices that are one-of rather than many-of (which poll to use). */
+.radio {
+  width: 19px; height: 19px; flex: 0 0 19px; border-radius: 50%;
+  border: 1.5px solid var(--line); background: var(--chip); position: relative;
+}
+.radio.on { border-color: var(--accent); }
+.radio.on::after {
+  content: ''; position: absolute; inset: 4px; border-radius: 50%; background: var(--accent);
+}
+
+/* ---------- TV settings: two levels ----------
+   A group row, and under it the individual services. The half-check means "some of these",
+   which is the state that matters: it is the difference between "I have league passes" and
+   "I have MLB.TV". */
+.tv-list .tv-group { align-items: center; }
+.box.part { background: var(--chip); border-color: var(--accent); color: var(--accent); }
+.tv-exp {
+  background: none; border: 0; color: var(--muted); font-size: 20px; line-height: 1;
+  padding: 4px 2px 4px 10px; cursor: pointer; transition: transform .15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.tv-exp.open { transform: rotate(90deg); color: var(--text); }
+.tv-subs { display: block; padding: 0; border: 0; }
+.tv-subs ul { list-style: none; margin: 0 0 4px; padding: 0 0 0 26px; }
+.tv-subs li {
+  display: flex; align-items: center; gap: 11px; padding: 7px 0;
+  border-bottom: 1px solid var(--line); cursor: pointer;
+}
+.tv-subs li:last-child { border-bottom: 0; }
+.tv-subs .t-name { font-size: 14px; font-weight: 600; }
+.tv-subs .box { transform: scale(.88); }
+
 /* ---------- golf: a tournament card carries a leaderboard, not two teams ----------
    Same grid as a game card, so it lines up on a mixed board: name and status on the top row,
    the leaderboard spanning underneath. Three rows on a combined board and ten when golf has

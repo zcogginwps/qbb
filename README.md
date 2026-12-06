@@ -57,9 +57,12 @@ what is still in reach, so its tier moves with the clock as well as the score. S
 steps push their deepest one down the shared 1–6 scale, so a blowout drops about as far whatever
 the sport.
 
-**Ordering.** Starred games, then tier, then **estimated real minutes remaining**, then margin.
-That third key matters: two minutes of NFL clock is about ten real minutes, two of NBA about six,
-two of soccer about two, so game-clock time cannot order a board that mixes sports.
+**Ordering.** Starred games, then tier, then **how far through the game is**, as a fraction,
+then margin. Half time is half time whatever the sport, and an NFL game starting the fourth
+quarter sits beside a college basketball game with ten minutes left — both three quarters done.
+This replaced estimated real minutes remaining on 2026-12-05: that key sounds equivalent but an
+NFL broadcast runs 185 minutes against college basketball's 122, so an NFL game always had more
+minutes left at the same stage and always sorted behind.
 
 There is **no per-league prominence weight**, by decision. A band-1 Tuesday G League game outranks
 a band-2 Monday night NFL game, deliberately — the claim is "the most interesting game on, whatever
@@ -92,14 +95,33 @@ The cross-sport sort does the rest. `broadcastMinutes` for golf is one day's cov
 Thursday a tournament has hours left and sits at the bottom of its tier, while on Sunday's back
 nine it has about one and rises to the top.
 
-**Only televised games.** Settings → TV & Streaming has a master switch and a list of
-services — broadcast, cable, conference networks, regional sports, ESPN+, Peacock, Paramount+,
-Prime Video, Apple TV, Netflix, HBO Max, Disney+, Sunday Ticket, league passes, team apps and
-other streaming. Check what you have and the board hides what you cannot watch, with a
-separate override so your favourite teams show up regardless. The buckets come from a survey
-of every network string ESPN returned across all eleven leagues (193 distinct strings), so
-they are close but not exact; anything unrecognised counts as Other streaming rather than
-being hidden. Games where ESPN lists no network at all are hidden while the filter is on.
+**Only televised games.** Settings → TV & Streaming has a master switch and fifteen groups
+covering 61 individual services. Each group expands: one checkbox for "League passes" claimed
+you had all of them, so ticking it because you buy MLB.TV started showing you NHL games you
+cannot watch. Same for regional networks, where you have exactly one, and for cable tiers. The
+group checkbox is a convenience that ticks everything under it; the half-check means some.
+
+Every network string ESPN returns across all fourteen leagues routes to a real service
+(verified against 120 distinct strings), and anything unrecognised lands in a catch-all that is
+**on by default**, so a new network can never silently hide a game you can watch. Games where
+ESPN lists no network at all are hidden while the filter is on. There is a separate override so
+your favourite teams show up regardless.
+
+NFL Sunday Ticket is deliberately absent: ESPN never emits it — zero sightings in 650 network
+strings — so the checkbox filtered nothing while implying the app knew something about
+out-of-market access that it does not. NBA TV, MLB Network and NHL Network sit under Cable
+rather than League passes, because they are cable channels that happen to be league-owned.
+
+**Rankings.** Settings → Rankings picks the poll per league: AP, Coaches and the CFP committee
+for college football, AP and Coaches for college basketball. That choice drives both the rank
+on the card and what the Top 25 chip filters on. Teams below the top division get their own
+level's poll applied automatically and tagged with it, so a Division II side reads "D2 #5"
+rather than "#5". ESPN publishes those level polls for football only — there is no Division II
+basketball poll, so a D2 basketball team correctly shows no rank at all.
+
+Deliberately NOT offered, unlike the single-sport app: the JP Poll and the SP+/FPI/SRS/Elo
+ratings. Every one is published by a weekly script on a Mac, and this app has to keep working
+for months untouched.
 
 **Regional games.** On Sunday afternoons CBS and Fox carry different games in different
 markets, so "on CBS" does not mean you can watch it. ESPN cannot help: every NFL game comes

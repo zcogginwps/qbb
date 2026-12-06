@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '7';
+const APP_VERSION = '8';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -198,8 +198,11 @@ const ODDS_RETRY_MS = 10 * 60 * 1000;
  * Games with no network listed at all are hidden when the filter is on — Zane's call. ESPN
  * lists none on roughly 4-10% of college games, so this is not nothing.
  */
+const tvOpen = new Set();          // which TV groups are expanded in Settings
 let tvOnly = store.get('tv_only', false);
-let tvPkgs = new Set(store.get('tv_pkgs', TV_DEFAULT));
+// Stored as SERVICE keys. tvMigrate expands any group keys left over from the old
+// single-level settings, so an existing user keeps what they had.
+let tvPkgs = new Set(tvMigrate(store.get('tv_pkgs', TV_DEFAULT)));
 let tvFavOverride = store.get('tv_fav_override', true);
 function saveTv() {
   store.set('tv_only', tvOnly);
@@ -284,6 +287,72 @@ function regionalTitle(g) {
     : `${net}'s only game in this window, so most markets get it \u2014 but a market whose own `
       + `team is playing at the same time may be shown that game instead.`;
 }
+
+/* ---------- rankings ----------
+ * ESPN's scoreboard hands over one "curated" rank with no say in which poll it is: AP early
+ * in the football season, then the CFP committee once it starts. The rankings endpoints have
+ * every poll, so the user picks per league and the Top 25 chip follows that choice.
+ *
+ * Teams below the top division get their own poll applied automatically and tagged with the
+ * level, so a Division II side reads "D2 #5" rather than "#5", which would claim it is fifth
+ * in the country. Football has those polls; basketball has none, verified — so a D2
+ * basketball team simply shows no rank, which is right rather than missing.
+ */
+const RANKINGS_TTL_MS = 30 * 60 * 1000;
+const rankings = {};        // lg -> { at, polls: { pollId: { teamId: rank } } }
+const selectedPoll = {};
+const rankingsLoading = new Set();
+for (const lg of LEAGUE_ORDER) {
+  if (!LEAGUES[lg].hasRankings) continue;
+  rankings[lg] = lget(lg, 'ranks', { at: 0, polls: {} });
+  selectedPoll[lg] = lget(lg, 'poll', (LEAGUES[lg].polls || ['1'])[0]);
+}
+
+function pollsLoaded(lg) { return Object.keys((rankings[lg] || {}).polls || {}).length > 0; }
+
+async function loadRankings(lg, force) {
+  const L = LEAGUES[lg];
+  if (!L.hasRankings || rankingsLoading.has(lg)) return;
+  const R = rankings[lg] || { at: 0, polls: {} };
+  if (!force && Date.now() - R.at < RANKINGS_TTL_MS && pollsLoaded(lg)) return;
+  rankingsLoading.add(lg);
+  try {
+    const allowed = [...(L.polls || []), ...(L.levelPolls || [])];
+    const polls = await ESPN.fetchRankings(L, allowed);
+    if (Object.keys(polls).length) {
+      rankings[lg] = { at: Date.now(), polls };
+      lset(lg, 'ranks', rankings[lg]);
+      render();
+    }
+  } catch { /* cards fall back to ESPN's curated rank */ }
+  finally { rankingsLoading.delete(lg); }
+}
+
+// The rank to show for a team, and the level tag that goes with it. Null when unranked.
+function rankInfo(lg, t) {
+  const L = LEAGUES[lg];
+  if (!L.hasRankings || !t) return null;
+  const polls = (rankings[lg] || {}).polls || {};
+  if (!Object.keys(polls).length) {
+    // Nothing loaded yet: ESPN's own curated rank is better than a blank card.
+    return t.curated ? { rank: t.curated, level: '' } : null;
+  }
+  const sel = selectedPoll[lg] || (L.polls || [])[0];
+  const main = (polls[sel] || {})[t.id] || (polls[(L.polls || [])[0]] || {})[t.id];
+  if (main) return { rank: main, level: '' };
+  // Only look at the level polls for teams that are NOT in the top division — otherwise an
+  // unranked Power 4 team would pick up an FCS ranking that happens to share an id space.
+  const cg = L.collegeGroups || {};
+  const gid = groupIdFor(lg, t.id);
+  const below = gid && (gid === 'fcs' || (cg.unknown && gid === cg.unknown.id));
+  if (!below) return null;
+  for (const id of L.levelPolls || []) {
+    const r = (polls[id] || {})[t.id];
+    if (r) return { rank: r, level: LEVEL_POLLS[id] || '' };
+  }
+  return null;
+}
+const isRanked = (lg, t) => !!rankInfo(lg, t);
 
 /* ---------- conference / division groups ----------
  * Built at runtime from each league's standings tree, because pro teams carry no
@@ -428,7 +497,7 @@ function passesFilters(g) {
   const f = filtersFor(lg);
   if (f.has('all')) return true;
   if (f.has('fav') && isFavoriteGame(g)) return true;
-  if (f.has('top25') && (g.home.curated || g.away.curated)) return true;
+  if (f.has('top25') && (isRanked(lg, g.home) || isRanked(lg, g.away))) return true;
   if (!hasGroups(lg)) return true;
   if (!teamGroup[lg]) return true;
   return f.has(groupIdFor(lg, g.home.id)) || f.has(groupIdFor(lg, g.away.id));
@@ -530,13 +599,26 @@ function fractionLeft(g) {
   return Math.max(0, Math.min(1, secs / reg));
 }
 
-/* The cross-sport ordering key. Two minutes of NFL clock is about ten real minutes, two of
- * NBA about six and two of soccer about two, so game-clock time cannot order a combined
- * board. Estimated REAL minutes remaining can.
+/* The cross-sport ordering key: HOW FAR THROUGH the game is, as a fraction, so the same point
+ * in two different sports sorts the same. Half time is half time whether it is the NFL or
+ * college basketball; an NFL game starting the fourth quarter and a college basketball game
+ * with ten minutes left are both three quarters done and sit together.
  *
- * This key carries the whole ordering inside a tier, because Zane chose pure equal footing:
- * there is no per-league prominence weight, by decision. Do not add one.
+ * Changed from estimated real minutes remaining on 2026-12-05 at Zane's call. That key read
+ * "how long until this is over in wall-clock terms", which sounds equivalent but is not: an
+ * NFL broadcast runs 185 minutes against college basketball's 122, so an NFL game always had
+ * more minutes left than a basketball game at the same stage and always sorted behind it.
+ *
+ * This carries the whole ordering inside a tier, because Zane chose pure equal footing: there
+ * is no per-league prominence weight, by decision. Do not add one.
  */
+function throughFraction(g) {
+  if (g.state !== 'in') return 1;
+  return 1 - fractionLeft(g);
+}
+
+// No longer part of the ordering, but still the honest answer to "how long is left to watch",
+// which the hint line and the legend both want.
 function realMinutesLeft(g) {
   if (g.state !== 'in') return 0;
   return fractionLeft(g) * L_OF(g).broadcastMinutes;
@@ -604,7 +686,9 @@ function tierLabel(g) {
   const L = L_OF(g), m = diff(g);
   if (m === 0) return isBoard(g) ? 'Tied lead' : 'Tied';
   const n = Math.ceil(m / (L.unitDiv || 1));
-  return `${n} ${L.unitName}${n === 1 ? '' : 's'}`;
+  // "poss" is already plural-ish; without this it reads "4 posss".
+  const plural = n === 1 || /s$/.test(L.unitName) ? '' : 's';
+  return `${n} ${L.unitName}${plural}`;
 }
 
 // How one-sided the matchup looked beforehand, 0 (coin flip) to 1 (lock. Used to sort
@@ -650,7 +734,8 @@ function winner(g) {
 }
 function bestRanks(g) {
   if (isBoard(g)) return [99, 99];
-  return [g.home.curated || 99, g.away.curated || 99].sort((a, b) => a - b);
+  const r = t => { const i = rankInfo(g.league, t); return i && !i.level ? i.rank : 99; };
+  return [r(g.home), r(g.away)].sort((a, b) => a - b);
 }
 
 function compareGames(a, b) {
@@ -659,10 +744,10 @@ function compareGames(a, b) {
   if (ba !== bb) return ba - bb;
   const fav = isFavoriteGame(b) - isFavoriteGame(a);
   if (ba === 0) {
-    // Live: starred first, then tier, then least REAL time remaining, then margin.
+    // Live: starred first, then tier, then FURTHEST THROUGH the game, then margin.
     // a.tier is set once per render, not here: the comparator runs many times per sort.
     return fav || a.tier - b.tier
-      || realMinutesLeft(a) - realMinutesLeft(b) || diff(a) - diff(b);
+      || throughFraction(b) - throughFraction(a) || diff(a) - diff(b);
   }
   if (ba === 1) {
     // Upcoming: kickoff, then the tightest matchup, then the best-ranked one.
@@ -812,7 +897,7 @@ async function refresh() {
   const wanted = JSON.stringify([combine, single, [...multi], selectedDate]);
   try {
     const leagues = activeLeagues();
-    for (const lg of leagues) loadGroups(lg);
+    for (const lg of leagues) { loadGroups(lg); loadRankings(lg); }
     const results = await Promise.allSettled(leagues.map(fetchLeague));
     if (JSON.stringify([combine, single, [...multi], selectedDate]) !== wanted) return;
     const failed = [];
@@ -943,8 +1028,10 @@ function statusHtml(g) {
 
 function teamHtml(t, g, opponent) {
   const loser = g.state === 'post' && t.score < opponent.score;
-  const rank = t.curated
-    ? `<span class="rank">#${t.curated}</span>` : '<span class="rank"></span>';
+  const ri = rankInfo(g.league, t);
+  const rank = ri
+    ? `<span class="rank${ri.level ? ' lvl' : ''}">${ri.level ? `${esc(ri.level)} ` : ''}#${ri.rank}</span>`
+    : '<span class="rank"></span>';
   return `<div class="team${loser ? ' loser' : ''}">
     <img src="${esc(t.logo)}" alt="" loading="lazy">
     ${rank}
@@ -1445,6 +1532,7 @@ function closePanel() {
 
 const PANEL_TITLES = {
   home: 'Settings', leagues: 'Leagues', tv: 'TV & Streaming', favlist: 'Favorites',
+  polls: 'Rankings',
   favleagues: 'Add a Favorite', favgroups: 'Pick a Conference', favteams: 'Pick a Team',
   favplayers: 'Pick a Player',
 };
@@ -1464,6 +1552,7 @@ function showPanelView(view, arg) {
   if (view === 'home') renderPanelHome();
   else if (view === 'leagues') renderPanelLeagues();
   else if (view === 'tv') renderPanelTv();
+  else if (view === 'polls') renderPanelPolls();
   else if (view === 'favlist') renderFavList();
   else if (view === 'favleagues') renderFavLeagues();
   else if (view === 'favgroups') renderFavGroups();
@@ -1490,12 +1579,58 @@ function renderPanelHome() {
         <span>TV &amp; Streaming<span class="sub">Only show games you can actually watch</span></span>
         <span><span class="count">${tvOnly ? `${tvPkgs.size} on` : 'Off'}</span><span class="chev">\u203a</span></span>
       </button>
+      <button class="cat-btn" data-view="polls">
+        <span>Rankings<span class="sub">Which poll the ranks and the Top 25 chip use</span></span>
+        <span><span class="count">${esc(pollSummary())}</span><span class="chev">\u203a</span></span>
+      </button>
       <button class="cat-btn" data-view="favlist">
         <span>Favorites<span class="sub">Teams and golfers, starred automatically</span></span>
         <span><span class="count">${teamCount ? `${teamCount} ★` : ''}</span><span class="chev">›</span></span>
       </button>
     </div>
     <p class="panel-note" style="margin-top:16px">Scores and odds from ESPN. Build ${APP_VERSION}.</p>`;
+}
+
+const rankedLeagues = () => LEAGUE_ORDER.filter(k => enabled.has(k) && LEAGUES[k].hasRankings);
+function pollSummary() {
+  const ls = rankedLeagues();
+  if (!ls.length) return '';
+  const names = new Set(ls.map(lg => POLLS[selectedPoll[lg]] || ''));
+  return names.size === 1 ? [...names][0] : `${ls.length} leagues`;
+}
+
+/* One choice per league, because they are genuinely different polls: college football has
+ * AP, Coaches and the CFP committee, basketball only AP and Coaches. Radio rather than
+ * checkbox — a rank is one number, and showing two polls at once on a card would be worse
+ * than picking. */
+function renderPanelPolls() {
+  const ls = rankedLeagues();
+  if (!ls.length) {
+    els.panelBody.innerHTML = '<p class="panel-empty">No leagues with rankings are turned on.</p>';
+    return;
+  }
+  // A league the user has not looked at yet has never had its polls fetched, so the rows
+  // would all read "not published right now". Pull them in behind the panel.
+  for (const lg of ls) {
+    if (!pollsLoaded(lg)) loadRankings(lg).then(() => { if (panelView === 'polls') renderPanelPolls(); });
+  }
+  els.panelBody.innerHTML = `<p class="panel-note">Ranks on the cards, and what the Top 25 chip
+      filters on. Teams below the top division show their own level's poll instead, tagged
+      with the level \u2014 ESPN publishes those for football only.</p>` +
+    ls.map(lg => {
+      const L = LEAGUES[lg];
+      const sel = selectedPoll[lg];
+      const have = (rankings[lg] || {}).polls || {};
+      return `<h3 class="panel-head-sm">${esc(L.label)}</h3>
+        <ul class="toggle-list">${(L.polls || []).map(id => {
+          const on = id === sel, loaded = !!have[id];
+          return `<li data-poll="${esc(id)}" data-polllg="${esc(lg)}">
+            <span class="radio${on ? ' on' : ''}"></span>
+            <span class="grow"><span class="t-name">${esc(POLLS[id] || id)}</span>
+              <span class="t-sub">${loaded ? `${Object.keys(have[id]).length} teams ranked` : 'not published right now'}</span></span>
+          </li>`;
+        }).join('')}</ul>`;
+    }).join('');
 }
 
 function renderPanelLeagues() {
@@ -1513,14 +1648,31 @@ function renderPanelLeagues() {
 }
 
 function renderPanelTv() {
-  const pkgRows = TV_PACKAGES.map(p => {
-    const on = tvPkgs.has(p.key);
-    return `<li data-pkg="${esc(p.key)}">
-      <span class="box${on ? ' on' : ''}">${on ? '\u2713' : ''}</span>
-      <span class="grow"><span class="t-name">${esc(p.label)}</span>
-        <span class="t-sub">${esc(p.sub || '')}</span></span>
-    </li>`;
-  }).join('');
+  // A group is checked when every service under it is, and half-checked when only some are.
+  // Tapping the group row sets all of them, which is what the single checkbox used to do;
+  // the chevron opens the list so you can say you have MLB.TV but not NHL Power Play.
+  const groupRow = g => {
+    const on = g.services.filter(sv => tvPkgs.has(sv.key)).length;
+    const all = on === g.services.length, some = on > 0 && !all;
+    const simple = g.services.length === 1 && g.services[0].key === g.key;
+    const open = tvOpen.has(g.key);
+    return `<li class="tv-group" data-tvgroup="${esc(g.key)}">
+      <span class="box${all ? ' on' : some ? ' part' : ''}" data-tvall="${esc(g.key)}">${all ? '\u2713' : some ? '\u2013' : ''}</span>
+      <span class="grow" data-tvall="${esc(g.key)}">
+        <span class="t-name">${esc(g.label)}</span>
+        <span class="t-sub">${esc(g.sub || '')}${simple ? '' : ` \u00b7 ${on} of ${g.services.length}`}</span>
+      </span>
+      ${simple ? '' : `<button class="tv-exp${open ? ' open' : ''}" data-tvexp="${esc(g.key)}"
+         aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} ${esc(g.label)} services">\u203a</button>`}
+    </li>` + (simple || !open ? '' : `<li class="tv-subs"><ul>${g.services.map(sv => {
+      const sOn = tvPkgs.has(sv.key);
+      return `<li data-tvsvc="${esc(sv.key)}">
+        <span class="box${sOn ? ' on' : ''}">${sOn ? '\u2713' : ''}</span>
+        <span class="grow"><span class="t-name">${esc(sv.label)}</span>
+          <span class="t-sub">${esc(sv.sub || '')}</span></span>
+      </li>`;
+    }).join('')}</ul></li>`);
+  };
   els.panelBody.innerHTML = `
     <ul class="toggle-list lead">
       <li data-act="tv-only">
@@ -1534,13 +1686,10 @@ function renderPanelTv() {
           <span class="t-sub">Show your teams even when they are not on</span></span>
       </li>
     </ul>
-    <h3 class="panel-head-sm">What you can watch</h3>
-    <p class="panel-note">Check everything you have. A game shows if it is on any of them.</p>
-    <ul class="toggle-list${tvOnly ? '' : ' dim'}">${pkgRows}</ul>
-    <p class="panel-note fine">ESPN's network names are free text and there are hundreds of
-      them, so this is close but not exact. Anything unrecognised counts as Other streaming
-      rather than being hidden. Games where ESPN lists no network at all are hidden while this
-      is on.</p>`;
+    <p class="panel-note">Check what you actually have. Open a heading to say which ones \u2014
+      having MLB.TV does not mean you have NHL Power Play, and you only get one regional
+      network.</p>
+    <ul class="toggle-list tv-list">${TV_GROUPS.map(groupRow).join('')}</ul>`;
 }
 
 function renderFavList() {
@@ -1707,11 +1856,32 @@ els.panel.addEventListener('click', e => {
   if (e.target.closest('[data-act="tv-fav"]')) {
     tvFavOverride = !tvFavOverride; saveTv(); renderPanelTv(); render(); return;
   }
-  const pkgRow = e.target.closest('li[data-pkg]');
-  if (pkgRow) {
-    const k = pkgRow.dataset.pkg;
+  const exp = e.target.closest('[data-tvexp]');
+  if (exp) {
+    const k = exp.dataset.tvexp;
+    if (tvOpen.has(k)) tvOpen.delete(k); else tvOpen.add(k);
+    renderPanelTv(); return;
+  }
+  const all = e.target.closest('[data-tvall]');
+  if (all) {
+    const g = TV_GROUPS.find(x => x.key === all.dataset.tvall);
+    // Partially on counts as on, so one tap clears it rather than filling the rest in.
+    const anyOn = g.services.some(sv => tvPkgs.has(sv.key));
+    for (const sv of g.services) { if (anyOn) tvPkgs.delete(sv.key); else tvPkgs.add(sv.key); }
+    saveTv(); renderPanelTv(); render(); return;
+  }
+  const svcRow = e.target.closest('li[data-tvsvc]');
+  if (svcRow) {
+    const k = svcRow.dataset.tvsvc;
     if (tvPkgs.has(k)) tvPkgs.delete(k); else tvPkgs.add(k);
     saveTv(); renderPanelTv(); render(); return;
+  }
+  const pollRow = e.target.closest('li[data-poll]');
+  if (pollRow) {
+    const lg = pollRow.dataset.polllg;
+    selectedPoll[lg] = pollRow.dataset.poll;
+    lset(lg, 'poll', selectedPoll[lg]);
+    renderPanelPolls(); render(); return;
   }
   const leagueRow = e.target.closest('.toggle-list li[data-league]');
   if (leagueRow) {
@@ -1793,9 +1963,10 @@ function renderLegend() {
 
   byId('legend').innerHTML =
     `<h3>How the board is sorted</h3>
-     <span>Live games first, tightest tier at the top. Inside a tier, the game with the least
-       <b>real</b> time left comes first \u2014 two minutes of football is about ten real minutes,
-       two of basketball about six, so game-clock time cannot order a board that mixes sports.</span>
+     <span>Live games first, tightest tier at the top. Inside a tier, the game that is
+       <b>furthest through</b> comes first, measured as a share of the whole game \u2014 so half
+       time is half time whatever the sport, and an NFL game starting the fourth quarter sits
+       beside a college basketball game with ten minutes left.</span>
      <span>Starred games always sort first. Games that have just started are held at the bottom
        of Live for a few minutes, because ESPN flags them in progress before they begin.</span>
      <h3>Tiers by sport</h3>${rows.join('')}${regional}

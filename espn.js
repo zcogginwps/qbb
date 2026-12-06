@@ -142,38 +142,94 @@ const ESPN = (() => {
     return geo ? geo.media.shortName : '';
   }
 
-  /* Which subscription a network string belongs to. Rules are ordered: the first match wins,
-   * so the specific cases (SECN+ is ESPN+, not the SEC Network) come before the general ones.
-   * Built from a survey of 193 distinct strings across all eleven leagues on 2026-12-03.
-   * Anything unmatched falls to 'other' rather than being dropped. */
+  /* Which SERVICE a network string belongs to. Rules are ordered and the first match wins,
+   * so the specific cases come before the general ones: SECN+ is ESPN+ and not the SEC
+   * Network, "NBC Sports Bay Area" is a regional network and not NBC.
+   *
+   * Built from a survey of 193 distinct strings across all leagues (2026-12-03), re-run over
+   * five sample days (2026-12-05, 120 strings, 650 sightings). Anything unmatched falls to
+   * 'otherstream' rather than being dropped.
+   *
+   * Service granularity, not package granularity: having MLB.TV says nothing about whether
+   * you have NHL Power Play, and having one regional network says nothing about the others.
+   */
   const NETWORK_RULES = [
-    [/sunday ticket/i,                                                    'sunday'],
-    [/league pass|^MLB\.TV|NHL\.TV|power play|^NBA TV$|^MLB Net|^NHL Net/i, 'leaguepass'],
+    // --- out-of-market passes, before anything that shares a word with them ---
+    [/league pass|NBA League/i,                                  'nbapass'],
+    [/^MLB\.TV$|^MLB\.TV/i,                                      'mlbtv'],
+    [/NHL\.TV|power play/i,                                      'nhlpass'],
+    [/WNBA League|WNBA LP/i,                                     'wnbapass'],
+    [/^NFL\+|NFL Plus/i,                                         'nflplus'],
+    // --- league-owned CABLE channels: these are not the passes above ---
+    [/^NBA TV$/i,                                                'nbatv'],
+    [/^MLB Net/i,                                                'mlbnet'],
+    [/^NHL Net/i,                                                'nhlnet'],
+    [/^NFL Net|^NFL Network/i,                                   'nflnet'],
+    // --- standalone streamers ---
     [/ESPN\+|ESPN ?Unlmtd|^ESPN3|SECN\+|ACCNX|ACCN Extra|B1G\+|MW\+|ESPNU\+|Big Ten Plus/i, 'espnplus'],
-    [/peacock/i,                                                          'peacock'],
-    [/paramount/i,                                                        'paramount'],
-    [/prime video|^amazon/i,                                              'prime'],
-    [/apple tv|MLS Season Pass/i,                                         'appletv'],
-    [/netflix/i,                                                          'netflix'],
-    [/^max$|hbo/i,                                                        'max'],
-    [/disney\+/i,                                                         'disney'],
-    [/^BTN$|B1G Network|SEC Network|ACC Network|Pac-12 Net|Big Ten Network/i, 'confnet'],
-    // Regional sports networks come BEFORE the broadcast rule: "NBC Sports Bay Area" is an
-    // RSN, not NBC, and matching on the leading "NBC" would have put it on broadcast TV.
-    // The bare team codes (CBJNHL, CARNHL, MINNHL) are NHL regional feeds.
-    [/NBC Sports|NESN|SNY|MASN|Marquee|SportsNet|Spectrum|^MSG|MNMT|CHSN|Space City|Scripps|Bally|FanDuel Sports|^YES$|Midco|Altitude|ROOT|SNLA|Monumental|^DAZN|NHL$|^DSN$|^ABTV$/i, 'rsn'],
-    // Team-run direct services and apps.
-    [/\.TV$|\.com$|\bApp$|Vision$|\+ ?[A-Z]{2,3}$|^Twins|^Cardinals|^Reds|^Marlins|^Padres|^Rockies|^Angels|^Rays|^Mariners|^Royals|^Tigers|^Nationals|^DBACKS|Jazz\+|Mammoth\+|Victory\+|MavsTV|Merc\+|Liberty Live/i, 'teamapp'],
-    // Local over-the-air affiliates: call signs with or without a suffix (KJZZ-TV, KUNP 16,
-    // KTVD-TV (My20)), plus station brand names. Anyone with an antenna gets these.
-    [/^[KW][A-Z]{2,4}\b|-TV\b|News First$|Family \d|^Vegas \d|^Utah \d/,  'broadcast'],
-    [/^(ABC|CBS|NBC|FOX|Fox|CW|Telemundo|Universo|Tele|Univision|FOX Deportes)\b/, 'broadcast'],
-    [/^(ESPN|ESPN2|ESPNU|ESPNEWS|ESPN Deportes|FS1|FS2|TNT|TBS|truTV|USA|CBSSN|NBCSN|Golf Channel|NFL Net|NFL Network)\b/i, 'cable'],
-    [/FloSports|YouTube|DAZN|BallerTV|Front Row|Stadium|Rumble|Twitch|Hulu/i, 'other'],
+    [/peacock/i,                                                 'peacock'],
+    [/paramount/i,                                               'paramount'],
+    [/prime video|^amazon/i,                                     'prime'],
+    [/MLS Season Pass/i,                                         'mlspass'],
+    [/apple tv/i,                                                'appletvbase'],
+    [/netflix/i,                                                 'netflix'],
+    [/^max$|hbo/i,                                               'max'],
+    [/disney\+/i,                                                'disney'],
+    // --- conference networks ---
+    [/^BTN$|B1G Network|Big Ten Network/i,                       'btn'],
+    [/SEC Network/i,                                             'secn'],
+    [/ACC Network/i,                                             'accn'],
+    [/Pac-12 Net/i,                                              'pac12'],
+    [/MEAC Network|Summit League|Patriot League|NEC Front Row|Ivy League|ASUN|Big Sky TV|SWAC/i, 'confother'],
+    /* Regional sports networks come BEFORE the broadcast rules: "NBC Sports Bay Area" is an
+     * RSN, not NBC, and matching on the leading "NBC" would have put it on broadcast TV.
+     * The bare team codes (CBJNHL, CARNHL, MINNHL) are NHL regional feeds. */
+    [/Bally|FanDuel S/i,                                          'bally'],
+    [/NBC Sports (Bay|Phil|Boston|Cali|Chic|Wash)/i,             'nbcregional'],
+    [/NESN/i,                                                    'nesn'],
+    [/^SNY$|SportsNet|^SNLA|^ROOT/i,                             'sportsnet'],
+    [/MASN/i,                                                    'masn'],
+    [/Marquee/i,                                                 'marquee'],
+    [/^CHSN/i,                                                   'chsn'],
+    [/MNMT|Monumental/i,                                         'monumental'],
+    [/Altitude/i,                                                'altitude'],
+    [/Space City/i,                                              'spacecity'],
+    [/Spectrum/i,                                                'spectrum'],
+    [/Scripps/i,                                                 'scripps'],
+    [/Midco/i,                                                   'midco'],
+    [/^YES$/i,                                                   'yes'],
+    [/^MSG|MSGSN/i,                                              'msg'],
+    [/^DAZN/i,                                                   'dazn'],
+    [/NHL$|^DSN$|^ABTV$|^ERADM$|^GCSEN$|^TSN|Sports ?Net(work)?$|^BN\+$/i, 'rsnother'],
+    // --- team-run direct services, grouped by league ---
+    [/\.TV$/i,                                                   'mlbteam'],
+    [/MavsTV|Jazz\+|Thunder App|^Grizz|^Suns Live/i,             'nbateam'],
+    [/Victory\+|Mammoth\+/i,                                     'nhlteam'],
+    [/Liberty Live|Merc\+/i,                                     'wnbateam'],
+    [/\.com$|\bApp$|Vision$|\+ ?[A-Z]{2,3}$/i,                   'mlbteam'],
+    // --- broadcast: local affiliates first, then the networks themselves ---
+    [/^[KW][A-Z]{2,4}\b|-TV\b|News First$|Family \d|^Vegas \d|^Utah \d|The Spot|^Gray Media$|^MyMi$|^PTB Live$/, 'localtv'],
+    [/^(Telemundo|Universo|Tele|Univision|FOX Deportes)\b/i,     'spanish'],
+    [/^ABC\b/i,                                                  'abc'],
+    [/^CBSSN|^CBS Sports Net/i,                                  'cbssn'],
+    [/^CBS\b/i,                                                  'cbs'],
+    [/^NBCSN/i,                                                  'nbcsn'],
+    [/^NBC\b/i,                                                  'nbc'],
+    [/^FS1|^FS2/i,                                               'fs'],
+    [/^FOX\b/i,                                                  'fox'],
+    [/^CW\b|^The CW/i,                                           'cw'],
+    // --- the rest of cable ---
+    [/^ESPN/i,                                                   'espn'],
+    [/^TNT|^TBS|^truTV/i,                                        'turner'],
+    [/^USA\b/i,                                                  'usa'],
+    [/Golf Chnl|Golf Channel/i,                                  'golfch'],
+    // --- other streaming ---
+    [/YouTube/i,                                                 'youtube'],
+    [/FloSports/i,                                               'flosports'],
   ];
   function networkPackage(name) {
     for (const [re, key] of NETWORK_RULES) if (re.test(name)) return key;
-    return 'other';
+    return 'otherstream';
   }
 
   // Postseason and tournament games carry a headline naming the round.
@@ -328,6 +384,62 @@ const ESPN = (() => {
     return g;
   }
 
+  /* ---------- rankings ----------
+   * Two sources, because one is not enough. The site endpoint only returns polls published
+   * for the CURRENT week, so once AP and the CFP committee fall a week behind the coaches
+   * poll they vanish from it completely. The core index lists the latest edition of every
+   * poll, each with its own week, and carries the team id inside each $ref so there is no
+   * extra request per team. Core wins where both have a poll.
+   *
+   * Learned the hard way in the single-sport app; do not drop back to one of them.
+   */
+  function rankingsUrl(L) { return `${SITE}/${L.sport}/${L.slug}/rankings`; }
+  function rankingsIndexUrl(L) {
+    return `${CORE}/${L.sport}/leagues/${L.slug}/rankings?limit=50`;
+  }
+
+  async function pollsFromIndex(L, allowed) {
+    const idx = await fetchJson(rankingsIndexUrl(L));
+    const refs = (idx.items || []).map(i => String(i.$ref || '')).map(url => ({
+      url: url.replace(/^http:/, 'https:'),
+      id: (url.match(/\/rankings\/(\d+)/) || [])[1],
+      season: Number((url.match(/\/seasons\/(\d+)/) || [])[1]) || 0,
+    })).filter(r => r.id && allowed.includes(r.id));
+    if (!refs.length) return {};
+    // The index keeps stale editions from past seasons; only take the newest present.
+    const season = Math.max(...refs.map(r => r.season));
+    const out = {};
+    await Promise.all(refs.filter(r => r.season === season).map(async r => {
+      try {
+        const doc = await fetchJson(r.url);
+        const ranks = {};
+        for (const x of doc.ranks || []) {
+          const id = ((x.team && x.team.$ref) || '').match(/\/teams\/(\d+)/);
+          if (id && x.current) ranks[id[1]] = x.current;
+        }
+        if (Object.keys(ranks).length) out[r.id] = ranks;
+      } catch { /* one poll failing must not take the rest down */ }
+    }));
+    return out;
+  }
+
+  // `allowed` is every poll id this league cares about, user-pickable and level alike.
+  async function fetchRankings(L, allowed) {
+    const polls = {};
+    try {
+      const data = await fetchJson(rankingsUrl(L));
+      for (const r of data.rankings || []) {
+        const id = String(r.id);
+        if (!allowed.includes(id)) continue;
+        const ranks = {};
+        for (const x of r.ranks || []) if (x.team && x.current) ranks[String(x.team.id)] = x.current;
+        if (Object.keys(ranks).length) polls[id] = ranks;
+      }
+    } catch { /* the index below is the better source anyway */ }
+    try { Object.assign(polls, await pollsFromIndex(L, allowed)); } catch { /* site data stands */ }
+    return polls;
+  }
+
   /* ---------- standings tree -> filter groups ----------
    * Collects every node that actually holds teams. A conference split into divisions
    * (Sun Belt - East / West) arrives as two such nodes; they are merged back under the
@@ -442,6 +554,7 @@ const ESPN = (() => {
 
   return {
     scoreboardUrl, oddsUrl, standingsUrl,
+    fetchRankings,
     toPar,
     parseEvent, parseOdds, pickOddsItem, parseCalendar, networkPackage,
     fetchGroups, fetchJson, impliedProb,
