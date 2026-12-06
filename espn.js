@@ -244,6 +244,23 @@ const ESPN = (() => {
     return (parts.length > 1 ? parts.slice(1).join(' · ') : headline).replace(/ Region/g, '');
   }
 
+  /* Football's down, distance and ball spot, for the extra line on a flashing close game.
+   * `downDistanceText` is the whole phrase ("1st & 10 at TCU 19") and the spot is shown
+   * separately, so the trailing "at ..." comes off when falling back to it. */
+  const ORDINALS = { 1: '1st', 2: '2nd', 3: '3rd', 4: '4th' };
+  function parseSituation(sit) {
+    if (!sit) return null;
+    let downDistance = (sit.shortDownDistanceText || sit.downDistanceText || '')
+      .replace(/\s+at\s+.*$/i, '');
+    if (!downDistance && sit.down >= 1 && sit.down <= 4) {
+      const dist = sit.distance === 0 ? 'Goal' : sit.distance;
+      downDistance = dist == null ? ORDINALS[sit.down] : `${ORDINALS[sit.down]} & ${dist}`;
+    }
+    const ball = sit.possessionText || '';
+    if (!downDistance && !ball) return null;
+    return { downDistance, ball, redZone: !!sit.isRedZone };
+  }
+
   // Baseball carries the only situation we use in v1: outs and the inning half, which is how
   // a clockless sport reports how much of the game is left.
   function parseBaseball(comp, status) {
@@ -386,6 +403,13 @@ const ESPN = (() => {
       // to, because the half-inning says it. Basketball and hockey carry no possession at
       // all — their `situation` block holds only `lastPlay` — so there is nothing to show.
       poss: (comp.situation || {}).possession ? String(comp.situation.possession) : null,
+    };
+    if (L.clock === 'down') g.situation = parseSituation(comp.situation);
+    // Per-period scores, so the biggest lead a side ever held can be reconstructed from a
+    // cold start rather than only from the moment the app happened to be open.
+    g.lines = {
+      home: (homeC.linescores || []).map(x => Number(x.value) || 0),
+      away: (awayC.linescores || []).map(x => Number(x.value) || 0),
     };
     if (L.clock === 'innings') g.bases = parseBaseball(comp, type);
     return g;

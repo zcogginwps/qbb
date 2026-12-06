@@ -99,6 +99,63 @@ const LEVEL_POLLS = { '20': 'FCS', '11': 'D2', '12': 'D3' };
  * what it can fetch for itself. Do not add them back without fixing that task first.
  */
 
+/* ---------- alerts and watches ----------
+ * Ported from the college football app, which is the reference implementation: two flashing
+ * alerts, four live edges, four final edges, plus delayed and new-game. Football's numbers
+ * below are that app's constants unchanged — if one of them differs, it is a bug, not a
+ * design decision.
+ *
+ * Everything "close" is TIER 1 rather than a fixed margin, settled with Zane 2026-12-05. In
+ * football Tier 1 is "within 8", which is exactly the constant that was already there, so
+ * football does not move; hockey and soccer Tier 1 is a tie; basketball gets the reach curve,
+ * so "close" there already accounts for the clock.
+ *
+ * Timing is a FRACTION of the game remaining, which every sport already computes, rounded to
+ * the numbers Zane asked for rather than a literal 10%:
+ *   late     — the Late Close Game window.   football 6:00, NBA 5:00, college 4:00, soccer 80'
+ *   lastPart — how late an Upset ALERT is.   football Q4, hockey 3rd, soccer 70', baseball 8th
+ *   opening  — the watches start after this. football Q1, hockey 1st, soccer 20', baseball 2nd
+ *
+ * A sport with no real point spread (hockey, baseball, soccer: the line is a fixed +/-1.5 or
+ * +/-0.5 and says nothing) uses the moneyline-implied probability instead.
+ */
+const ALERTS = {
+  football: {
+    late: 6 / 60, lastPart: 0.25, opening: 0.75,
+    upsetSpread: 7, closeLine: 7, favTierUnit: 8, bigFavBy: 17,
+    comebackShrink: 16, trailed: 17, blowoutMargin: 24, blowoutOverLine: 21,
+  },
+  basketball: {
+    late: 4 / 40, lastPart: 0.25, opening: 0.75,
+    upsetSpread: 7, closeLine: 7, favTierUnit: 6, bigFavBy: 18,
+    comebackShrinkTiers: 2, trailedTiers: 3, blowoutMargin: 18, blowoutOverLine: 15,
+  },
+  hockey: {
+    late: 6 / 60, lastPart: 1 / 3, opening: 2 / 3,
+    upsetProb: 0.70, closeLineProb: 0.60, bigFavProb: 0.80,
+    comebackShrink: 2, trailed: 3, blowoutMargin: 3, blowoutOverLine: 3,
+  },
+  baseball: {
+    late: 1 / 9, lastPart: 2 / 9, opening: 7 / 9,
+    upsetProb: 0.70, closeLineProb: 0.60, bigFavProb: 0.80,
+    comebackShrink: 4, trailed: 5, blowoutMargin: 6, blowoutOverLine: 5,
+  },
+  soccer: {
+    late: 10 / 90, lastPart: 20 / 90, opening: 70 / 90,
+    upsetProb: 0.70, closeLineProb: 0.60, bigFavProb: 0.80,
+    comebackShrink: 2, trailed: 3, blowoutMargin: 3, blowoutOverLine: 3,
+  },
+  golf: {
+    late: 2 / 18, lastPart: 0, opening: 1,
+    // No line on a tournament, so no upset, no blowout watch and no close call. Comeback
+    // WATCH is off too: a leaderboard is not head to head and it churns all weekend, so a
+    // comeback there is just normal play. Comeback WIN survives, final round only.
+    noLine: true, trailed: 5, blowoutMargin: 6,
+  },
+};
+// Only the Late Close Game window differs inside a sport, because regulation lengths do.
+const ALERT_LATE = { nba: 5 / 48 };
+
 const LEAGUES = {
   // ---------------- football ----------------
   nfl: {
@@ -344,6 +401,10 @@ const LEAGUE_ORDER = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'm
                       'pga', 'lpga', 'dpwt'];
 
 for (const key of LEAGUE_ORDER) LEAGUES[key].key = key;
+for (const key of LEAGUE_ORDER) {
+  const base = ALERTS[LEAGUES[key].sport];
+  if (base) LEAGUES[key].alerts = { ...base, ...(ALERT_LATE[key] ? { late: ALERT_LATE[key] } : {}) };
+}
 
 // Roughly when each league has games, so Settings can say so and the default selection can
 // prefer a league that is actually playing. Month numbers are 1-based and inclusive; a span

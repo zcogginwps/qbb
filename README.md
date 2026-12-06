@@ -95,6 +95,27 @@ The cross-sport sort does the rest. `broadcastMinutes` for golf is one day's cov
 Thursday a tournament has hours left and sits at the bottom of its tier, while on Sunday's back
 nine it has about one and rises to the top.
 
+**Alerts and watches.** Two flashing alerts, four live edges, four final edges, plus delayed
+and new-game — the college football app's scheme, ported with its colours and its football
+constants unchanged. Everything "close" is **Tier 1** rather than a fixed margin, so each
+sport gets its own notion of close for free: within 8 in football, a tie in hockey and
+soccer, and in basketball whatever the reach curve says given the clock.
+
+Every flashing card pulses on one shared beat toggled on `<body>`, not a per-card animation:
+giving each card its own with a negative delay drifted them apart, because moving a card in
+the DOM restarts its animation while it keeps the old offset. Badges float on the card's top
+border, outside the grid — in the grid they take a row and shove the status line down.
+
+A flashing Late Close Game grows an extra line: down, distance and ball spot in football;
+outs and a bases diamond in baseball. Timing is a fraction of the game, rounded to whole
+numbers (NBA 5:00 rather than a literal 10% of 4:48). The full matrix is in
+`upset-alert/notes/QBB-indicators.xlsx`.
+
+Where a sport has **no real point spread** — hockey, baseball and soccer, whose lines are a
+fixed ±1.5 or ±0.5 — the moneyline-implied probability stands in. Blowout win asks the market
+called it close rather than doing arithmetic against a puck line, which would be arithmetic on
+a meaningless number.
+
 **Possession dot.** A small yellow dot sits next to whoever is on offence, in the sports that
 have a notion of it. Football states it outright (`situation.possession` is a team id);
 baseball takes it from the half-inning, which the app already reads. Basketball and hockey

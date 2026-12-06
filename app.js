@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '13';
+const APP_VERSION = '14';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -823,6 +823,217 @@ function compareGames(a, b) {
   return fav || b.date - a.date;   // Final: most recent first
 }
 
+/* ---------- alerts and watches ----------
+ * Ported from the college football app. Two flashing alerts, four live edges, four final
+ * edges, plus delayed and new-game. Football's numbers are that app's constants unchanged.
+ *
+ * Everything "close" is TIER 1 rather than a fixed margin, so each sport gets its own notion
+ * of close for free: within 8 in football, a tie in hockey and soccer, and in basketball
+ * whatever the reach curve says given the clock.
+ */
+const A_OF = g => L_OF(g).alerts || {};
+const through = g => 1 - fractionLeft(g);
+
+// Timing windows, as a share of the game. `late` is the Late Close Game window, `lastPart`
+// how late an upset ALERT is, `opening` the point after which the watches arm.
+const isLateWindow = g => isLive(g) && fractionLeft(g) <= (A_OF(g).late ?? 0);
+const isLastPart   = g => isLive(g) && fractionLeft(g) <= (A_OF(g).lastPart ?? 0);
+const pastOpening  = g => isLive(g) && fractionLeft(g) <= (A_OF(g).opening ?? 1);
+
+// Who the market liked, and by how much. Football and basketball have a real point spread;
+// everywhere else the line is a fixed puck/run/goal line and means nothing, so the
+// moneyline-implied probability stands in.
+function favSide(g) {
+  const f = g.fav;
+  if (!f) return null;
+  if (f.favId) return f.favId === g.home.id ? g.home : g.away;
+  if (f.prob) return f.prob.home >= f.prob.away ? g.home : g.away;
+  return null;
+}
+function favStrongEnough(g, spreadKey, probKey) {
+  const a = A_OF(g), f = g.fav;
+  if (!f || a.noLine) return false;
+  if (a[spreadKey] != null) return typeof f.points === 'number' && f.points > a[spreadKey];
+  if (a[probKey] != null) return !!f.prob && Math.max(f.prob.home, f.prob.away) >= a[probKey];
+  return false;
+}
+// The line said toss-up. Inverted sense, so the test is "nobody was strongly favoured".
+function lineWasClose(g) {
+  const a = A_OF(g), f = g.fav;
+  if (!f || a.noLine) return false;
+  if (a.closeLine != null) return typeof f.points === 'number' && f.points <= a.closeLine;
+  if (a.closeLineProb != null) return !!f.prob && Math.max(f.prob.home, f.prob.away) < a.closeLineProb;
+  return false;
+}
+const favLosing = g => {
+  const fav = favSide(g);
+  if (!fav) return false;
+  const dog = fav === g.home ? g.away : g.home;
+  return fav.score < dog.score;
+};
+
+/* The biggest lead either side has held. Rebuilt from the per-period line scores on every
+ * refresh, so it survives a cold start rather than only counting what happened while the app
+ * was open — the same trick the college football app uses. */
+const peakLeads = store.get('peaks', {});
+function notePeak(g, teamId, lead) {
+  const cur = peakLeads[g.id];
+  if (!cur || lead > cur.lead) peakLeads[g.id] = { teamId, lead, at: Date.now() };
+}
+function trackPeakLeads(list) {
+  for (const g of list) {
+    if (isBoard(g) || g.state === 'pre') continue;
+    const hl = (g.lines || {}).home || [], al = (g.lines || {}).away || [];
+    let h = 0, a = 0;
+    for (let i = 0; i < Math.min(hl.length, al.length); i++) {
+      h += hl[i]; a += al[i];
+      if (h !== a) notePeak(g, h > a ? g.home.id : g.away.id, Math.abs(h - a));
+    }
+    if (g.home.score !== g.away.score) {
+      notePeak(g, g.home.score > g.away.score ? g.home.id : g.away.id, diff(g));
+    }
+    if (!peakLeads[g.id]) peakLeads[g.id] = { teamId: null, lead: 0, at: Date.now() };
+  }
+  const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
+  for (const id of Object.keys(peakLeads)) if ((peakLeads[id].at || 0) < cutoff) delete peakLeads[id];
+  for (const id of Object.keys(comebackState)) if ((comebackState[id].at || 0) < cutoff) delete comebackState[id];
+  store.set('peaks', peakLeads);
+}
+/* What tier a given margin WOULD be. Used where a comeback is measured in tiers rather than
+ * points, and for the final-game tests, which ask about a margin other than the current one.
+ * Deliberately not reachTier(): that one carries hysteresis keyed to the live game, which is
+ * right for the board and wrong for "what would 20 points have been". The cuts live on
+ * L.reach, not L.tier. */
+function tierOfMargin(g, m) {
+  const L = L_OF(g), t = L.tier;
+  if (t.rule === 'reach') {
+    const R = L.reach;
+    if (m <= R.always) return 1;
+    const a = Math.max(m, 0.5) / (reachOf(g) || R.cap);
+    let raw = R.cuts.length + 1;
+    for (let i = 0; i < R.cuts.length; i++) if (a <= R.cuts[i]) { raw = i + 1; break; }
+    return raw < t.bands ? raw : t.bottomSlot;
+  }
+  const band = t.rule === 'tie' ? Math.min(m + 1, t.bands)
+    : t.rule === 'strokes' ? Math.min(t.bands, m <= t.unit ? 1 : 2 + Math.floor((m - t.unit - 1) / t.unit))
+    : Math.min(Math.max(1, Math.ceil(m / t.unit)), t.bands);
+  return band < t.bands ? band : t.bottomSlot;
+}
+
+/* ---- the twelve ---- */
+
+// FLASHING. Tier 1 inside the late window.
+const isLateClose = g => isLateWindow(g) && tierOf(g) === 1;
+// FLASHING. The favourite is losing, late.
+const isUpsetAlert = g => isLastPart(g) && favStrongEnough(g, 'upsetSpread', 'upsetProb') && favLosing(g);
+
+// EDGE. Same test, any time after the opening passage.
+const isUpsetWatch = g => pastOpening(g) && favStrongEnough(g, 'upsetSpread', 'upsetProb') && favLosing(g);
+// EDGE. Tier 1 between two ranked teams. Needs a poll, so football and basketball only.
+const isRankedClose = g =>
+  pastOpening(g) && tierOf(g) === 1 && L_OF(g).hasRankings
+  && isTopRanked(g.league, g.home) && isTopRanked(g.league, g.away);
+// EDGE. Someone is up a lot and the line said it would be tight.
+const isBlowoutWatch = g => isLive(g) && !A_OF(g).noLine && lineWasClose(g) && tierOf(g) >= 3;
+
+/* EDGE. A big lead given back. Any time, at Zane's call — the shrink itself is the signal,
+ * not when it happens. Off for golf entirely: a leaderboard is not head to head and it
+ * churns all weekend, so a "comeback" there is just normal play. */
+function comebackQualifies(g) {
+  const a = A_OF(g);
+  if (!isLive(g) || isBoard(g) || a.noLine) return false;
+  if (tierOf(g) > 2) return false;                       // must be back to Tier 2 or better
+  const peak = peakLeads[g.id];
+  if (!peak || !peak.teamId) return false;
+  const leadNow = peak.teamId === g.home.id ? g.home.score - g.away.score
+                                            : g.away.score - g.home.score;
+  if (a.comebackShrinkTiers != null) {
+    return tierOfMargin(g, peak.lead) - tierOfMargin(g, Math.max(0, leadNow)) >= a.comebackShrinkTiers;
+  }
+  return peak.lead - leadNow >= a.comebackShrink;
+}
+// Switches off if the comeback stalls: the closest tier reached is tracked, and the moment
+// the tier climbs back the watch drops. It re-arms only if the game later gets closer than
+// the last run ever was.
+const comebackState = store.get('cb', {});
+function isComebackWatch(g) {
+  const st = comebackState[g.id] || { on: false, minTier: Infinity, at: Date.now() };
+  const t = tierOf(g);
+  if (!comebackQualifies(g)) st.on = false;
+  else if (st.on) {
+    if (t < st.minTier) st.minTier = t;
+    else if (t > st.minTier) st.on = false;
+  } else if (t < st.minTier) { st.on = true; st.minTier = t; }
+  st.at = Date.now();
+  comebackState[g.id] = st;
+  return st.on;
+}
+
+/* ---- finals ---- */
+const finalWinner = g => (g.state === 'post' && !isBoard(g) && g.home.score !== g.away.score)
+  ? (g.home.score > g.away.score ? g.home : g.away) : null;
+const isUpsetWin = g => {
+  const w = finalWinner(g), fav = favSide(g);
+  return !!w && !!fav && favStrongEnough(g, 'upsetSpread', 'upsetProb') && w !== fav;
+};
+function isComebackWin(g) {
+  const a = A_OF(g), w = finalWinner(g), peak = peakLeads[g.id];
+  if (!w || !peak || !peak.teamId || peak.teamId === w.id) return false;
+  if (a.trailedTiers != null) return tierOfMargin(g, peak.lead) >= a.trailedTiers;
+  return peak.lead >= (a.trailed ?? Infinity);
+}
+// A big favourite survived by a single tier.
+function isCloseCall(g) {
+  const a = A_OF(g), w = finalWinner(g), fav = favSide(g), f = g.fav;
+  if (!w || !fav || w !== fav || a.noLine || !f) return false;
+  const big = a.bigFavBy != null ? (typeof f.points === 'number' && f.points >= a.bigFavBy)
+            : (!!f.prob && Math.max(f.prob.home, f.prob.away) >= a.bigFavProb);
+  return big && tierOfMargin(g, diff(g)) === 1;
+}
+/* Two halves, because the point is the SURPRISE and not the margin. Without the margin test
+ * a big underdog winning by one point "beats the number" by its whole spread and reads as a
+ * blowout; without the line test every mismatch qualifies.
+ *
+ * How the second half is measured depends on whether the sport HAS a spread. Football and
+ * basketball do, so the margin is compared against it. Hockey, baseball and soccer do not —
+ * their line is a fixed +/-1.5 or +/-0.5 and carries no information — so using it would be
+ * arithmetic on a meaningless number. Those ask instead that the market called it close. */
+function isBlowoutWin(g) {
+  const a = A_OF(g), w = finalWinner(g), f = g.fav;
+  if (!w || a.blowoutMargin == null) return false;
+  if (diff(g) < a.blowoutMargin) return false;
+  if (a.noLine) return true;                              // golf: margin alone
+  if (a.blowoutOverLine != null && a.closeLine != null) { // a real point spread
+    if (!f || typeof f.points !== 'number') return false;
+    const fav = favSide(g);
+    const projected = fav ? (w === fav ? f.points : -f.points) : 0;
+    return diff(g) - projected >= a.blowoutOverLine;
+  }
+  return lineWasClose(g);
+}
+
+const WATCH_ORDER = ['upsetWatch', 'rankedClose', 'comeback', 'blowout'];
+const FINAL_ORDER = ['upsetWin', 'comebackWin', 'closeCall', 'blowoutWin'];
+
+function flagsFor(g) {
+  const delayed = isDelayed(g);
+  if (isBoard(g)) {
+    // Golf: no line, so no upset, no blowout watch, no close call, no comeback watch.
+    return { delayed, newGame: false,
+      upset: false, close: !delayed && isLateClose(g),
+      upsetWatch: false, rankedClose: false, comeback: false, blowout: false,
+      upsetWin: false, comebackWin: false, closeCall: false, blowoutWin: false };
+  }
+  return {
+    delayed, newGame: !delayed && isNewGame(g),
+    upset: !delayed && isUpsetAlert(g), close: !delayed && isLateClose(g),
+    upsetWatch: !delayed && isUpsetWatch(g), rankedClose: !delayed && isRankedClose(g),
+    comeback: !delayed && isComebackWatch(g), blowout: !delayed && isBlowoutWatch(g),
+    upsetWin: isUpsetWin(g), comebackWin: isComebackWin(g),
+    closeCall: isCloseCall(g), blowoutWin: isBlowoutWin(g),
+  };
+}
+
 /* ---------- elements ---------- */
 const byId = id => document.getElementById(id);
 const els = {
@@ -989,6 +1200,7 @@ async function refresh() {
     rememberPlayers(games);
     rememberTeams(games);
     rememberPossession(games);
+    trackPeakLeads(games);
     store.set('odds', oddsCache);
     lastFetched = new Date();
     byId('demo-badge').hidden = !DEMO;
@@ -1277,14 +1489,14 @@ function golfStatusHtml(g) {
   return `<span class="q">${esc(time)}</span>${day ? `<span class="day">${esc(day)}</span>` : ''}`;
 }
 
-function golfCardHtml(g, fav, showLeague) {
+function golfCardHtml(g, fav, showLeague, flags) {
   const L = L_OF(g);
   const open = expanded.has(g.id);
   const limit = open ? (g.players || []).length : (showLeague ? 3 : 10);
   const rows = boardRows(g, limit);
   const ids = favTeamIds(g.league);
   const hidden = (g.players || []).length - limit;
-  return `
+  return `${badgesHtml(flags || {})}
     <button class="star${fav ? ' on' : ''}" aria-label="${fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${fav}">${STAR_SVG}</button>
     <div class="tourn">
       <span class="tname" title="${esc(g.fullName)}">${esc(g.name)}</span>
@@ -1300,16 +1512,71 @@ function golfCardHtml(g, fav, showLeague) {
     </div>`;
 }
 
-function cardHtml(g, fav, showLeague) {
-  if (isBoard(g)) return golfCardHtml(g, fav, showLeague);
+const BADGES = [
+  ['delayed', 'badge delayed', 'Delayed'],
+  ['upset', 'badge upset', 'Upset alert'],
+  ['close', 'badge close', 'Late close game'],
+  ['upsetWatch', 'badge watch w-upsetWatch', 'Upset watch'],
+  ['rankedClose', 'badge watch w-rankedClose', 'Ranked close game'],
+  ['comeback', 'badge watch w-comeback', 'Comeback watch'],
+  ['blowout', 'badge watch w-blowout', 'Blowout watch'],
+  ['upsetWin', 'badge watch w-upsetWin', 'Upset'],
+  ['comebackWin', 'badge watch w-comebackWin', 'Comeback win'],
+  ['closeCall', 'badge watch w-closeCall', 'Close call'],
+  ['blowoutWin', 'badge watch w-blowoutWin', 'Blowout win'],
+  ['newGame', 'badge new', 'New game'],
+];
+function badgesHtml(flags) {
+  const out = [];
+  for (const [key, cls, label] of BADGES) {
+    if (!flags[key]) continue;
+    // Two near-identical things said twice is noise: the alert already implies the watch.
+    if (key === 'upsetWatch' && flags.upset) continue;
+    if (key === 'rankedClose' && flags.close) continue;
+    out.push(`<span class="${cls}">${label}</span>`);
+  }
+  return out.length ? `<div class="badges">${out.join('')}</div>` : '';
+}
+
+/* The extra line a flashing close game grows. Football shows the down, distance and where
+ * the ball is; baseball shows the outs and a diamond with the runners on it, which is the
+ * same information in the shape people already read it in. */
+function sitLineHtml(g) {
   const L = L_OF(g);
-  return `
+  if (L.clock === 'down') {
+    const s = g.situation;
+    if (!s) return '';
+    if (s.scored) return `<div class="sitline"><span class="scored">${esc(s.scored)}</span></div>`;
+    return `<div class="sitline">
+      ${s.downDistance ? `<span class="dd">${esc(s.downDistance)}</span>` : ''}
+      ${s.ball ? `<span class="spot${s.redZone ? ' rz' : ''}"${s.redZone ? ' title="Red zone"' : ''}>${esc(s.ball)}</span>` : ''}
+    </div>`;
+  }
+  if (L.clock === 'innings') {
+    const b = g.bases;
+    if (!b || typeof b.outs !== 'number') return '';
+    const on = n => b[n] ? ' on' : '';
+    return `<div class="sitline">
+      <span class="diamond" aria-hidden="true">
+        <i class="b2${on('onSecond')}"></i><i class="b3${on('onThird')}"></i><i class="b1${on('onFirst')}"></i>
+      </span>
+      <span class="dd">${b.outs} out${b.outs === 1 ? '' : 's'}</span>
+    </div>`;
+  }
+  return '';
+}
+
+function cardHtml(g, fav, showLeague, flags) {
+  if (isBoard(g)) return golfCardHtml(g, fav, showLeague, flags);
+  const L = L_OF(g);
+  return `${badgesHtml(flags)}
     <button class="star${fav ? ' on' : ''}" aria-label="${fav ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${fav}">${STAR_SVG}</button>
     <div class="teams">
       ${teamHtml(g.away, g, g.home)}
       ${teamHtml(g.home, g, g.away)}
     </div>
     <div class="status">${statusHtml(g)}</div>
+    ${flags.close ? sitLineHtml(g) : ''}
     <div class="meta">
       ${showLeague ? `<span class="league"><i class="sporticon">${sportOf(g.league).icon}</i>${esc(L.short)}</span>` : ''}
       ${oddsText(g) ? `<span class="odds">${esc(oddsText(g))}</span>` : ''}
@@ -1362,7 +1629,8 @@ function render() {
     const list = els.lists[state];
     for (const g of perBucket[state]) {
       const fav = isFavoriteGame(g);
-      const html = cardHtml(g, fav, showLeague);
+      const flags = flagsFor(g);
+      const html = cardHtml(g, fav, showLeague, flags);
       let entry = cardEls.get(g.id);
       if (!entry) {
         const el = document.createElement('article');
@@ -1371,9 +1639,17 @@ function render() {
         cardEls.set(g.id, entry);
       }
       if (entry.html !== html) { entry.el.innerHTML = html; entry.html = html; }
+      /* One alert flashes its own colour; both alternate between the two. Flashing beats
+       * every edge; among edges the first in WATCH_ORDER (or FINAL_ORDER once final) wins
+       * the border. Badges still show everything that applies. */
+      const active = ['upset', 'close'].filter(k => flags[k]);
+      const flash = active.length ? ` flash f-${active.join('-')}` : '';
+      const edge = flash ? '' : ((g.state === 'post' ? FINAL_ORDER : WATCH_ORDER).find(k => flags[k]) || '');
       const cls = [`card`, g.state === 'in' ? 'live' : g.state];
-      if (isDelayed(g)) cls.push('delayed');
-      else if (isNewGame(g)) cls.push('newgame');
+      if (flash) cls.push('flash', `f-${active.join('-')}`);
+      else if (edge) cls.push('watch', `w-${edge}`);
+      if (flags.delayed) cls.push('delayed');
+      else if (flags.newGame) cls.push('newgame');
       if (entry.el.classList.contains('moving')) cls.push('moving');
       entry.el.className = cls.join(' ');
       list.appendChild(entry.el);   // appendChild moves an existing node, so this reorders too
@@ -2092,6 +2368,13 @@ function renderLegend() {
        ESPN. Build ${APP_VERSION}.</p>`;
 }
 
+/* The pulse is one `pulse` class toggling on <body>, not a per-card CSS animation. Giving
+ * each card its own animation with a negative delay drifted them apart, because moving a
+ * card in the DOM restarts its animation while it keeps the old offset — that is what put
+ * one flashing card exactly out of phase with the rest. */
+const FLASH_MS = 2000;
+setInterval(() => document.body.classList.toggle('pulse'), FLASH_MS / 2);
+
 /* ---------- demo mode (?demo) ----------
  * Fakes a mid-evening slate so the ordering can be seen on a day with no games. Real teams,
  * only states change. Build this early: almost all UI testing goes through it.
@@ -2141,6 +2424,15 @@ function applyDemo(list) {
       }
       g.home.score = base + m;
       g.away.score = base;
+      if (L.clock === 'down') {
+        const spots = [['1st & 10', 'OWN 32', false], ['3rd & 2', 'OPP 18', true],
+                       ['2nd & Goal', 'OPP 4', true], ['4th & 1', 'OWN 45', false]];
+        const sp = spots[i % spots.length];
+        g.situation = { downDistance: sp[0], ball: sp[1], redZone: sp[2] };
+        g.poss = i % 2 ? g.home.id : g.away.id;
+      }
+      // A lead given back, so the comeback watch has something to find.
+      if (i % 3 === 0) peakLeads[g.id] = { teamId: g.home.id, lead: m + (L.tier.unit || 1) * 3, at: Date.now() };
       if (i === 4) { g.statusName = 'STATUS_DELAYED'; }
       if (i === 6 && L.clock === 'down') { g.period = 1; g.clock = L.periodSeconds - 30;
         g.displayClock = `${Math.floor(g.clock / 60)}:${String(g.clock % 60).padStart(2, '0')}`; }

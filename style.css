@@ -8,6 +8,14 @@
   --accent: #ffd166;
   --live: #ff3b4d;
   --delayed: #f28c28;
+  /* Alert colours, lifted from the college football app unchanged. The flashes run between
+     a colour and its -dim partner. */
+  --upset: #8a1a2a;
+  --upset-dim: #2d1218;
+  --close: #1b4f9c;
+  --close-dim: #142238;
+  --delayed: #f28c28;
+  --new: #5b6478;
   --chip: #232a3a;
   --chip-on: #ffd166;
 }
@@ -224,6 +232,81 @@ select {
 .meta .note { font-size: 11px; color: var(--accent); font-weight: 700; }
 .meta .tv { margin-left: auto; font-weight: 600; }
 .meta .bases { font-size: 11px; font-weight: 700; color: var(--text); }
+/* ---------- alerts and watches ----------
+   Two flashing alerts and eight tinted edges, exactly the scheme from the college football
+   app. Every flashing card pulses on one shared beat driven from <body>, so they stay in
+   phase with each other even after the list reorders. */
+/* Badges sit ON the card's top border, outside the grid, exactly as the college football
+   app has them. In the grid they took a row and shoved the status line down. */
+.badges { position: absolute; top: -9px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.badge {
+  font-size: 10px; font-weight: 800; letter-spacing: .7px; text-transform: uppercase;
+  padding: 2px 8px; border-radius: 999px; color: #fff;
+}
+.badge.upset { background: #c8102e; }
+.badge.close { background: #2f6fd6; }
+.badge.new { background: var(--new); }
+.badge.delayed { background: var(--delayed); color: #1a0e00; }
+
+.card.flash {
+  background-color: var(--fa); transition: background-color 1s ease-in-out;
+  border-color: rgba(255,255,255,.25);
+}
+body.pulse .card.flash { background-color: var(--fb); }
+@media (prefers-reduced-motion: reduce) { .card.flash { transition: none; } }
+.f-upset       { --fa: var(--upset-dim); --fb: var(--upset); }
+.f-close       { --fa: var(--close-dim); --fb: var(--close); }
+.f-upset-close { --fa: var(--upset);     --fb: var(--close); }
+.card.flash .team .rec, .card.flash .meta, .card.flash .status .clock,
+.card.flash .plr .pthru { color: rgba(255,255,255,.8); }
+.card.flash .meta { border-top-color: rgba(255,255,255,.2); }
+.card.flash .team .rank, .card.flash .status .q, .card.flash .star { color: #fff; }
+.card.flash .star.on { color: var(--accent); }
+
+/* Watches: a soft tinted edge that fades into the card rather than a hard ring. One colour
+   per card; badges show everything that applies. */
+.watch { --ring: var(--muted); }
+.card.watch {
+  border-color: color-mix(in srgb, var(--ring) 55%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring) 28%, transparent),
+              0 0 14px color-mix(in srgb, var(--ring) 22%, transparent),
+              inset 0 0 28px color-mix(in srgb, var(--ring) 10%, transparent);
+}
+.w-upsetWatch, .w-upsetWin    { --ring: #c8102e; }
+.w-rankedClose, .w-closeCall  { --ring: #2f6fd6; }
+.w-comeback, .w-comebackWin   { --ring: #12925a; }
+.w-blowout, .w-blowoutWin     { --ring: #c99700; }
+.badge.watch { background: var(--ring); color: #fff; }
+.card.delayed { --ring: var(--delayed); }
+
+/* The extra line on a flashing close game: down & distance in football, outs and the bases
+   in baseball. Sits directly under the score. */
+.sitline {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 10px;
+  margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line);
+  font-size: 12.5px; font-weight: 700; color: var(--text);
+}
+.card.flash .sitline { border-top-color: rgba(255,255,255,.2); }
+.sitline .spot { color: var(--muted); font-weight: 600; }
+.sitline .spot.rz { color: var(--delayed); }
+.card.flash .sitline .spot { color: rgba(255,255,255,.8); }
+.card.flash .sitline .spot.rz { color: #fff; }
+.sitline .scored { font-weight: 800; }
+
+/* The bases, drawn the way a scoreboard draws them: three squares on a 45-degree diamond,
+   filled when someone is on. */
+.diamond { position: relative; display: inline-block; width: 26px; height: 20px; flex: none; }
+.diamond i {
+  position: absolute; width: 8px; height: 8px; transform: rotate(45deg);
+  border: 1px solid var(--muted); background: transparent;
+}
+.diamond i.on { background: var(--accent); border-color: var(--accent); }
+.diamond .b2 { left: 9px; top: 0; }
+.diamond .b3 { left: 1px; top: 8px; }
+.diamond .b1 { left: 17px; top: 8px; }
+.card.flash .diamond i { border-color: rgba(255,255,255,.65); }
+.card.flash .diamond i.on { background: #fff; border-color: #fff; }
+
 /* Possession dot. Absolutely positioned in the card's left padding rather than taking a
    flex slot: team names already truncate on a phone, and a dot plus its gap would cost
    another 12px of name. Always rendered, so nothing shifts when possession changes. */
