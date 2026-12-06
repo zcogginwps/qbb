@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -988,6 +988,7 @@ async function refresh() {
     markRegional(games);
     rememberPlayers(games);
     rememberTeams(games);
+    rememberPossession(games);
     store.set('odds', oddsCache);
     lastFetched = new Date();
     byId('demo-badge').hidden = !DEMO;
@@ -1105,6 +1106,38 @@ function statusHtml(g) {
   return `<span class="q">${esc(label)}</span>${showClock ? `<span class="clock">${esc(g.displayClock)}</span>` : ''}`;
 }
 
+/* The little dot next to whoever is on offence, shown whenever the sport has a notion of it.
+ * Football says so directly (situation.possession is a team id); baseball does not need to,
+ * because the half-inning decides it — top is the away side batting. Basketball and hockey
+ * carry no possession in the feed at all (their `situation` holds only `lastPlay`), so they
+ * get nothing rather than a guess.
+ *
+ * Football's field comes and goes: the same live game had `possession` on one request and
+ * not on the next a few minutes later, with the rest of `situation` unchanged. So the last
+ * known value is held per game and only replaced, never cleared — otherwise the dot blinks
+ * out between plays. Dropped when the game ends.
+ */
+const possMemo = new Map();
+function rememberPossession(list) {
+  for (const g of list) {
+    if (isBoard(g)) continue;
+    if (g.state === 'post') { possMemo.delete(g.id); continue; }
+    if (g.poss) possMemo.set(g.id, g.poss);
+    else if (possMemo.has(g.id)) g.poss = possMemo.get(g.id);
+  }
+}
+
+function onOffense(g, t) {
+  if (!isLive(g) || isBoard(g)) return false;
+  const L = L_OF(g);
+  if (L.clock === 'innings') {
+    const b = g.bases;
+    if (!b || typeof b.topHalf !== 'boolean') return false;
+    return b.topHalf ? t === g.away : t === g.home;
+  }
+  return !!g.poss && g.poss === String(t.id);
+}
+
 function teamHtml(t, g, opponent) {
   const loser = g.state === 'post' && t.score < opponent.score;
   // Exactly the college football app's markup: the rank reads normally, with the level as a
@@ -1115,6 +1148,7 @@ function teamHtml(t, g, opponent) {
     ? `<span class="rank${ri.level ? ' lvl' : ''}">#${ri.rank}${ri.level ? `<small>${esc(ri.level)}</small>` : ''}</span>`
     : '<span class="rank"></span>';
   return `<div class="team${loser ? ' loser' : ''}">
+    <span class="poss${onOffense(g, t) ? ' on' : ''}" aria-hidden="true"></span>
     <img src="${esc(t.logo)}" alt="" loading="lazy">
     ${rank}
     <span class="name" title="${esc(t.full)}">${esc(t.name)}</span>

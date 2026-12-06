@@ -185,7 +185,7 @@ select {
 }
 .card.live { border-color: #3a4560; }
 .card .teams { grid-column: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.team { display: flex; align-items: center; gap: 8px; min-height: 28px; min-width: 0; }
+.team { position: relative; display: flex; align-items: center; gap: 8px; min-height: 28px; min-width: 0; }
 .team img { width: 26px; height: 26px; object-fit: contain; flex: none; }
 .team .rank { color: var(--accent); font-size: 12px; font-weight: 700; width: 24px; flex: none; text-align: right; }
 .team .rank.seed { color: var(--muted); font-weight: 800; }
@@ -224,6 +224,16 @@ select {
 .meta .note { font-size: 11px; color: var(--accent); font-weight: 700; }
 .meta .tv { margin-left: auto; font-weight: 600; }
 .meta .bases { font-size: 11px; font-weight: 700; color: var(--text); }
+/* Possession dot. Absolutely positioned in the card's left padding rather than taking a
+   flex slot: team names already truncate on a phone, and a dot plus its gap would cost
+   another 12px of name. Always rendered, so nothing shifts when possession changes. */
+.team .poss {
+  position: absolute; left: -9px; top: 50%; transform: translateY(-50%);
+  width: 6px; height: 6px; border-radius: 50%; background: transparent;
+}
+.team .poss.on { background: var(--accent); }
+.card.flash .team .poss.on { background: #fff; }
+
 /* A rank below the top division: the number reads normally, with a small grey tag under it
    saying FCS or D2. Copied from the college football app, which is where it was settled. */
 .team .rank.lvl {

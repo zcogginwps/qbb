@@ -382,6 +382,10 @@ const ESPN = (() => {
       tv: parseBroadcast(comp),
       networks: parseNetworks(comp),
       note: parseNote(comp),
+      // Who has the ball. Football states it outright as a team id; baseball does not need
+      // to, because the half-inning says it. Basketball and hockey carry no possession at
+      // all — their `situation` block holds only `lastPlay` — so there is nothing to show.
+      poss: (comp.situation || {}).possession ? String(comp.situation.possession) : null,
     };
     if (L.clock === 'innings') g.bases = parseBaseball(comp, type);
     return g;

@@ -95,6 +95,18 @@ The cross-sport sort does the rest. `broadcastMinutes` for golf is one day's cov
 Thursday a tournament has hours left and sits at the bottom of its tier, while on Sunday's back
 nine it has about one and rises to the top.
 
+**Possession dot.** A small yellow dot sits next to whoever is on offence, in the sports that
+have a notion of it. Football states it outright (`situation.possession` is a team id);
+baseball takes it from the half-inning, which the app already reads. Basketball and hockey
+carry no possession in the feed at all — their `situation` block holds only `lastPlay` — so
+they show nothing rather than a guess.
+
+Football's field is **intermittent**: the same live game had `possession` on one request and
+not on the next, with the rest of `situation` unchanged. The last known value is held per game
+and only ever replaced, never cleared, or the dot blinks out between plays. The dot is
+absolutely positioned in the card's left padding rather than taking a flex slot, because team
+names already truncate on a phone.
+
 **Only televised games.** Settings → TV & Streaming has a master switch and fifteen groups
 covering 61 individual services. Each group expands: one checkbox for "League passes" claimed
 you had all of them, so ticking it because you buy MLB.TV started showing you NHL games you
