@@ -112,18 +112,18 @@ strings — so the checkbox filtered nothing while implying the app knew somethi
 out-of-market access that it does not. NBA TV, MLB Network and NHL Network sit under Cable
 rather than League passes, because they are cable channels that happen to be league-owned.
 
-**Rankings.** Settings → Rankings picks the poll per league. College football has everything
-the single-sport app had bar one: the voted polls (AP, Coaches, CFP, CFP Seeds) and the four
-computer ratings (SP+, FPI, SRS, Elo), split in the picker because a voted poll is an opinion
-about what has happened and a rating is a prediction about what would happen. College
-basketball has AP and Coaches, which is all ESPN publishes.
+**Rankings.** Settings → Rankings picks the poll per league: AP, Coaches, CFP and CFP Seeds
+for college football, AP and Coaches for college basketball, which is all ESPN publishes.
+**Every one is fetched straight from ESPN by the device**, so they are current whenever the app
+is opened and depend on nothing else running anywhere.
 
-The ratings need a CollegeFootballData key and so cannot be fetched from a phone — but they do
-not need to be. The college football app **already publishes them weekly** to its own GitHub
-Pages site from a job that is already running, and that file is read directly. Nothing new has
-to be run for them. If that job ever stops they go stale and the app carries on with the voted
-polls. The JP Poll sits next to that file and is left out because it was asked to be; adding it
-is one id in `extraPolls.ids`.
+The SP+, FPI, SRS and Elo computer ratings are deliberately not offered, and neither is the JP
+Poll. All five need CollegeFootballData or a scrape and cannot be fetched from a phone; the
+college football app gets them from a scheduled task that publishes a JSON file. That was
+wired up here and then removed on 2026-12-05, after checking what the task actually does: last
+success 2026-11-24, the three runs after it skipped or stopped, published ratings twelve days
+stale. A ranking that silently freezes is worse than one that is not offered. Don't add them
+back without fixing that task first.
 
 The fallback when a poll has no entry for a team is **poll-level, never per team**. Falling back
 per team meant that with the CFP selected, a team the committee had not ranked quietly borrowed

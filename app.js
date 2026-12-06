@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -338,7 +338,12 @@ const rankingsLoading = new Set();
 for (const lg of LEAGUE_ORDER) {
   if (!LEAGUES[lg].hasRankings) continue;
   rankings[lg] = lget(lg, 'ranks', { at: 0, polls: {} });
-  selectedPoll[lg] = lget(lg, 'poll', (LEAGUES[lg].polls || ['1'])[0]);
+  // A poll id saved by an older build may no longer be offered — the SP+/FPI/SRS/Elo
+  // ratings were briefly on this list. Fall back rather than showing a blank choice.
+  const want = lget(lg, 'poll', null);
+  const offered = LEAGUES[lg].polls || ['1'];
+  selectedPoll[lg] = offered.includes(want) ? want : offered[0];
+  if (selectedPoll[lg] !== want) lset(lg, 'poll', selectedPoll[lg]);
 }
 
 function pollsLoaded(lg) { return Object.keys((rankings[lg] || {}).polls || {}).length > 0; }
@@ -350,22 +355,8 @@ async function loadRankings(lg, force) {
   if (!force && Date.now() - R.at < RANKINGS_TTL_MS && pollsLoaded(lg)) return;
   rankingsLoading.add(lg);
   try {
-    // ESPN's own ids only; the ratings come from their own file below.
-    const extra = L.extraPolls || { ids: [] };
-    const allowed = [...(L.polls || []), ...(L.levelPolls || [])]
-      .filter(id => !extra.ids.includes(id));
+    const allowed = [...(L.polls || []), ...(L.levelPolls || [])];
     const polls = await ESPN.fetchRankings(L, allowed);
-    if (extra.url) {
-      try {
-        const data = await ESPN.fetchJson(`${extra.url}?t=${Math.floor(Date.now() / 6e5)}`);
-        for (const [id, p] of Object.entries(data.polls || {})) {
-          if (!extra.ids.includes(id)) continue;
-          const ranks = {};
-          for (const x of p.ranks || []) if (x.id && x.rank) ranks[String(x.id)] = x.rank;
-          if (Object.keys(ranks).length) polls[id] = ranks;
-        }
-      } catch { /* optional: the voted polls still stand */ }
-    }
     if (Object.keys(polls).length) {
       rankings[lg] = { at: Date.now(), polls };
       lset(lg, 'ranks', rankings[lg]);
@@ -1720,15 +1711,8 @@ function renderPanelPolls() {
             <span class="t-sub">${loaded ? `${Object.keys(have[id]).length} teams ranked` : 'not published right now'}</span></span>
         </li>`;
       };
-      const ids = L.polls || [];
-      const voted = ids.filter(id => !RATING_IDS.has(id));
-      const rated = ids.filter(id => RATING_IDS.has(id));
-      // Split the way the college football app splits them: a voted poll is an opinion about
-      // what has happened, a rating is a prediction about what would happen.
-      return `<h3 class="panel-head-sm">${esc(L.label)}</h3>`
-        + (voted.length ? `<p class="panel-sub">Voted polls</p><ul class="toggle-list">${voted.map(row).join('')}</ul>` : '')
-        + (rated.length ? `<p class="panel-sub">Ratings \u2014 who would be favoured</p>
-             <ul class="toggle-list">${rated.map(row).join('')}</ul>` : '');
+      return `<h3 class="panel-head-sm">${esc(L.label)}</h3>
+        <ul class="toggle-list">${(L.polls || []).map(row).join('')}</ul>`;
     }).join('');
 }
 

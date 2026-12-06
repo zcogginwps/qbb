@@ -83,29 +83,21 @@ function reachFor(sd, regMinutes, expectedTotal) {
  * basketball poll on ESPN, so a D2 basketball team shows no rank at all, which is correct
  * rather than missing.
  */
-const POLLS = {
-  // Voted polls, straight from ESPN.
-  '1': 'AP Top 25', '2': 'Coaches', '21': 'CFP', '22': 'CFP Seeds',
-  // Computer ratings — not "who is best so far" but "who would be favoured now".
-  'sp': 'SP+', 'fpi': 'FPI', 'srs': 'SRS', 'elo': 'Elo',
-};
-const RATING_IDS = new Set(['sp', 'fpi', 'srs', 'elo']);
+const POLLS = { '1': 'AP Top 25', '2': 'Coaches', '21': 'CFP', '22': 'CFP Seeds' };
 const LEVEL_POLLS = { '20': 'FCS', '11': 'D2', '12': 'D3' };
 
-/* The four computer ratings come from CollegeFootballData, which needs an API key, so they
- * cannot be fetched from a phone. They do not need to be: the college football app already
- * publishes them weekly to its own GitHub Pages site, from a scheduled job that is already
- * running. Both apps are served from the same origin in production, and the file comes back
- * with `access-control-allow-origin: *` anyway, so local development works too.
+/* Every poll here is fetched straight from ESPN by the device, so they are current whenever
+ * the app is opened and depend on nothing else running anywhere.
  *
- * This is why they are here despite the "no weekly hand-updating" rule — nothing new has to
- * be run for them. If that job ever stops, these go stale and the app keeps working on the
- * voted polls, which is the right failure.
- *
- * The JP Poll is published next to this file and is deliberately NOT offered, because Zane
- * asked for it to be left out. Adding it is one id in `extraPolls.ids`.
+ * The SP+, FPI, SRS and Elo computer ratings are deliberately NOT offered, and neither is the
+ * JP Poll. All five need CollegeFootballData or a scrape, so they cannot be fetched from a
+ * phone; the college football app gets them from a scheduled task that publishes a JSON file.
+ * That was tried here and removed on 2026-12-05 after checking what the task actually does:
+ * its last success was 2026-11-24, the three runs after it were skipped or stopped, and the
+ * published ratings were twelve days stale. A ranking that silently freezes is worse than one
+ * that is not offered. This app has to keep working untouched for months, so it only shows
+ * what it can fetch for itself. Do not add them back without fixing that task first.
  */
-const RATINGS_URL = 'https://zcogginwps.github.io/upset-alert/polls/ratings.json';
 
 const LEAGUES = {
   // ---------------- football ----------------
@@ -137,9 +129,7 @@ const LEAGUES = {
     tier: { rule: 'one-score', unit: 8, bands: 6, bottomSlot: 6 },
     unitName: 'score', unitDiv: 8, demoBase: 20,
     hasRankings: true, pricing: 'spread',
-    polls: ['1', '2', '21', '22', 'sp', 'fpi', 'srs', 'elo'],
-    levelPolls: ['20', '11', '12'],
-    extraPolls: { url: RATINGS_URL, ids: ['sp', 'fpi', 'srs', 'elo'] },
+    polls: ['1', '2', '21', '22'], levelPolls: ['20', '11', '12'],
     standingsParam: 'group=80',
     // EXACTLY the scheme the college football app already uses - same chips, same labels,
     // same defaults. Do not "improve" these; they were settled there first.
