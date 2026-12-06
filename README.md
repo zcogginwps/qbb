@@ -240,6 +240,22 @@ on is not a neutral choice. Don't "improve" these; see `upset-alert/notes/QBB-BU
 - **Real-time-to-game-time ratios.** `broadcastMinutes` is measured only for college basketball
   (122 real minutes for 40 of play); the rest are estimates, and the combined sort leans on them.
 
+## The date picker
+
+Two traps, both found the hard way.
+
+`eventsDate` from ESPN is **not "today"**. It is null for every pro league, and where it is
+present it can name the next day with games. Accepting it set `servedDate` to tomorrow the
+moment a combined board pulled in a league whose feed said so, and the picker jumped a day.
+It is now only ever accepted when it is not in the future — ESPN still serving last night's
+slate in the small hours is a useful hint; ESPN pointing at the next day is not.
+
+A date the user picks is **always recorded, including today**. It used to store `null` for
+today and let the default (`selectedDate || servedDate || localDateKey()`) work it out again,
+so with a `servedDate` of tomorrow, choosing today was a no-op and the picker could not be
+moved back. The URL still drops the parameter for today, but that is cosmetic and does not
+feed state.
+
 ## Deploy
 
 `scripts/bump.sh <N>` **before every deploy**, then push. GitHub Pages serves

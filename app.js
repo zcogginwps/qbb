@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '15';
+const APP_VERSION = '16';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -1171,9 +1171,15 @@ async function fetchLeague(lg) {
   } else if (cal.dates) {
     for (const d of cal.dates) if (!calendarDates.includes(d)) calendarDates.push(d);
     calendarDates.sort();
-    // eventsDate is null for every pro league, and even where present it can name the NEXT
-    // day with games, so it is only ever used as a hint and never as "today".
-    if (cal.served && !servedDate) servedDate = cal.served;
+    /* eventsDate is null for every pro league, and even where present it can name the NEXT
+     * day with games — which is exactly the bug it caused: switching in or out of combined
+     * mode picked up a league whose feed said "20261206" while the device said the 5th, the
+     * picker jumped to tomorrow, and choosing today bounced straight back here.
+     *
+     * So it is only ever accepted as a hint about the PAST: ESPN still serving last night's
+     * slate in the small hours is useful, ESPN pointing at the next day with games is not
+     * today and must never win. */
+    if (cal.served && !servedDate && cal.served <= localDateKey()) servedDate = cal.served;
   }
   const seen = new Set();
   return [...(data.events || []), ...extraEvents]
@@ -1840,6 +1846,8 @@ function closeLeagueMenu() {
 
 function onSelectionChanged() {
   saveSelection();
+  // Belongs to whichever leagues were loaded; a new selection has to earn its own.
+  servedDate = null;
   renderLeagueLabel();
   renderPickers();
   renderFilters();
@@ -2580,9 +2588,13 @@ byId('board').addEventListener('click', e => {
 });
 function goToDate(key) {
   if (!key) return;
-  selectedDate = key === localDateKey() ? null : key;
+  /* Always record the choice, including today. It used to store null for today and let the
+   * default (`selectedDate || servedDate || localDateKey()`) work it out again — which meant
+   * that with a servedDate of tomorrow, choosing today was a no-op and the picker was stuck.
+   * The URL still drops the parameter for today; that is cosmetic and does not feed state. */
+  selectedDate = key;
   const url = new URL(location.href);
-  if (selectedDate) url.searchParams.set('date', selectedDate); else url.searchParams.delete('date');
+  if (key !== localDateKey()) url.searchParams.set('date', key); else url.searchParams.delete('date');
   history.replaceState(null, '', url);
   onSelectionChanged();
 }
