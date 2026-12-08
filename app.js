@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '17';
+const APP_VERSION = '18';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -614,6 +614,8 @@ function resetFilters(lg) {
 // Golf is a leaderboard, not a matchup, so the few places that reach into home/away have to
 // ask first. This is the only flag the rest of the app branches on.
 const isBoard = g => g.format === 'leaderboard';
+// Team match play: a golf event that is a head-to-head game, not a leaderboard.
+const isMatch = g => g.format === 'match';
 
 // First place against second, and nothing else — people care who wins the thing, not who
 // comes fifth. A tie for the lead is a margin of zero, which is correct: nothing separates
@@ -666,6 +668,14 @@ function fractionLeft(g) {
   // The last group on the course decides when the telecast ends, which is what `holesLeft`
   // already measures.
   if (isBoard(g)) return Math.max(0, Math.min(1, g.holesLeft / (L.holes || 18)));
+  /* Team match play carries no progress at all — no linescores, no session, period is always
+   * 1 — so the only honest signal is where we are in the event's own window. It runs three or
+   * four days, which puts the Sunday singles near the end and sorts them up the board. */
+  if (isMatch(g)) {
+    const w = g.window;
+    if (!w || !(w.end > w.start)) return 0.5;
+    return Math.max(0, Math.min(1, (w.end - Date.now()) / (w.end - w.start)));
+  }
   if (L.clock === 'up') return Math.max(0, (L.regMinutes - soccerMinute(g)) / L.regMinutes);
   if (L.clock === 'innings') {
     const total = L.regPeriods * 2 * L.outsPerInning;
@@ -766,9 +776,11 @@ function tierLabel(g) {
   const L = L_OF(g), m = diff(g);
   if (m === 0) return isBoard(g) ? 'Tied lead' : 'Tied';
   const n = Math.ceil(m / (L.unitDiv || 1));
+  // Match play counts points, not strokes, even though it shares golf's tier rule.
+  const unit = isMatch(g) && L.matchUnitName ? L.matchUnitName : L.unitName;
   // "poss" is already plural-ish; without this it reads "4 posss".
-  const plural = n === 1 || /s$/.test(L.unitName) ? '' : 's';
-  return `${n} ${L.unitName}${plural}`;
+  const plural = n === 1 || /s$/.test(unit) ? '' : 's';
+  return `${n} ${unit}${plural}`;
 }
 
 // How one-sided the matchup looked beforehand, 0 (coin flip) to 1 (lock. Used to sort
@@ -1297,6 +1309,16 @@ function ordinal(n) {
 
 function periodLabel(g) {
   const L = L_OF(g);
+  // Match play has no clock and no period; the useful thing is which day of it we are on.
+  if (isMatch(g)) {
+    const w = g.window;
+    if (!w || !(w.end > w.start)) return 'Live';
+    // Ceiling, not round: the window runs 3.2 days for a three-day event and the closing
+    // session falls in day 4 by the clock, which was reading as "Live" instead of "Day 3".
+    const of = Math.max(1, Math.ceil((w.end - w.start) / 86400000));
+    const day = Math.floor((Date.now() - w.start) / 86400000) + 1;
+    return `Day ${Math.min(of, Math.max(1, day))}`;
+  }
   if (L.clock === 'up') return isBreak(g) ? 'HT' : `${soccerMinute(g)}'`;
   if (L.clock === 'innings') {
     const half = (g.bases || {}).topHalf === false ? 'Bot' : 'Top';
@@ -1333,6 +1355,7 @@ function statusHtml(g) {
     return `<span class="q">Delayed</span><span class="clock">${esc(g.statusDetail)}</span>`;
   }
   const label = periodLabel(g);
+  if (isMatch(g)) return `<span class="q">${esc(label)}</span><span class="clock">${esc(g.name || '')}</span>`;
   const showClock = L.clock === 'down' && !/Half|Int|End/.test(label)
     && !(g.period > L.regPeriods && g.clock === 0);
   return `<span class="q">${esc(label)}</span>${showClock ? `<span class="clock">${esc(g.displayClock)}</span>` : ''}`;
@@ -2348,7 +2371,9 @@ function renderLegend() {
     } else if (t.rule === 'strokes') {
       rule = `how many strokes separate the leader from second place \u2014 Tier 1 is within
               ${t.unit}, and every tier after that is another ${t.unit}. Only first against
-              second counts: what matters is who wins the tournament`;
+              second counts: what matters is who wins the tournament. Team match play \u2014 the
+              Presidents Cup, Solheim Cup and Ryder Cup \u2014 is an ordinary head-to-head game
+              on the same scale, counting match points instead of strokes`;
     } else if (t.rule === 'tie') {
       rule = `Tier 1 is a level game, Tier 2 a one-${L.unitName} lead, Tier 3 two, and so on`;
     } else {

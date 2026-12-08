@@ -87,6 +87,21 @@ returns the entire field with every hole already played, so none of this costs a
 A tournament that has started but has no round being played reads **Between rounds**, and stays
 out of Live on purpose: nothing is on, and the board's job is telling you what to turn on.
 
+**Team match play is not a leaderboard.** The Presidents Cup, Solheim Cup and Ryder Cup come
+back from ESPN as exactly two competitors of `type: "team"` — "USA" / "INTL" / "EUR" — with a
+match-point score and a country flag for a logo. That is an ordinary head-to-head game, so it
+takes the ordinary card and only the tier label changes: match points instead of strokes, on
+the same two-per-tier scale, which is right because these run to 14.5 of 28 or 15.5 of 30.
+
+Detect it by the competitor type, not the event name. Before this it parsed as a two-player
+tournament whose players had blank names, because `parsePlayer` reads `competitor.athlete`
+and a team competitor has none.
+
+These events carry no progress at all — no linescores, no session, `period` is always 1 — so
+the only honest signal for ordering is where we are in the event's own date window. That puts
+the closing singles near the end and sorts them up the board, and the status line reads
+"Day 3" rather than inventing a clock.
+
 A golf tier is how many strokes separate first from second — Tier 1 is within two, and every
 tier after that is another two. Only the lead matters, because people care who wins the thing.
 That puts golf in Tier 1 about 82% of the time, measured over every hole of 68 completed 2026
@@ -243,8 +258,6 @@ on is not a neutral choice. Don't "improve" these; see `upset-alert/notes/QBB-BU
   league's odds payload.
 - **Reach constants for the NBA, NCAAW, WNBA and G League.** The ones in `leagues.js` are derived
   from measured margin volatility, not calibrated. NCAAM's are the real thing.
-- **Match play** — the Ryder Cup, Presidents Cup, Solheim and the match-play events. Holes up,
-  not strokes, so a different tier rule for a handful of weeks a year.
 - **Tennis, the Olympics** and the rest of the catalog. ESPN serves no Olympics data at all.
 - **A ranked golf player list.** ESPN's golf standings endpoint returns `children: []` in every
   season tried, so there is no FedExCup to read. The favourite-player picker builds its pool out

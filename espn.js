@@ -396,7 +396,18 @@ const ESPN = (() => {
   }
 
   function parseEvent(L, ev, spreadCache) {
-    if (L.format === 'leaderboard') return parseTournament(L, ev);
+    /* Team match play — the Presidents Cup, Solheim Cup and Ryder Cup — is NOT a leaderboard.
+     * ESPN returns exactly two competitors of `type: "team"` ("USA" / "INTL" / "EUR") with a
+     * match-point score and a country flag for a logo: an ordinary head-to-head game. So it
+     * goes down the normal path and gets the normal card, and only the tier label changes.
+     *
+     * Without this it parsed as a two-player tournament whose players had blank names,
+     * because parsePlayer reads competitor.athlete and a team competitor has none. Verified
+     * against the 2026 Presidents Cup and Solheim Cup. */
+    if (L.format === 'leaderboard') {
+      const cs = ((ev.competitions || [])[0] || {}).competitors || [];
+      if (!cs.length || cs[0].type !== 'team') return parseTournament(L, ev);
+    }
     const comp = (ev.competitions || [])[0];
     if (!comp) return null;
     const competitors = comp.competitors || [];
@@ -432,6 +443,14 @@ const ESPN = (() => {
       // all — their `situation` block holds only `lastPlay` — so there is nothing to show.
       poss: (comp.situation || {}).possession ? String(comp.situation.possession) : null,
     };
+    if (L.format === 'leaderboard') {
+      // A golf league that reached here is a team match-play event.
+      g.format = 'match';
+      g.name = ev.shortName || ev.name || '';
+      g.fullName = ev.name || '';
+      g.window = { start: new Date(comp.startDate || ev.date),
+                   end: new Date(comp.endDate || ev.endDate || ev.date) };
+    }
     if (L.clock === 'down') g.situation = parseSituation(comp.situation);
     // Per-period scores, so the biggest lead a side ever held can be reconstructed from a
     // cold start rather than only from the moment the app happened to be open.

@@ -389,6 +389,12 @@ const GOLF = {
   broadcastMinutes: 330,
   tier: { rule: 'strokes', unit: 2, bands: 6, bottomSlot: 6 },
   unitName: 'stroke', unitDiv: 1, demoBase: 0,
+  /* Team match play — the Presidents Cup, Solheim Cup and Ryder Cup — arrives as an ordinary
+   * two-team game, so it rides the same tier rule with match POINTS in place of strokes.
+   * Two points is the right unit either way: these run to 14.5 of 28 or 15.5 of 30, so a
+   * two-point gap is nothing and a six-point one is close to decided. There are about two of
+   * these a year, which is why the unit is shared rather than calibrated separately. */
+  matchUnitName: 'point',
   hasRankings: false, pricing: 'none',
 };
 LEAGUES.pga  = { ...GOLF, label: 'PGA Tour', short: 'PGA', slug: 'pga' };
