@@ -476,12 +476,16 @@ on is not a neutral choice. Don't "improve" these; see `upset-alert/notes/QBB-BU
 
 ## Not in v1, on purpose
 
-- **The alert and watch colour layer.** Upset alert, close game, comeback, blowout. Those need
-  per-sport calibration, and soccer and hockey have an unsolved problem: under equal footing they
-  flood Tier 1 (measured 55–69% and 42.6% against 17–27% for every continuous-margin sport),
-  because one goal is the smallest non-zero margin there is. The fix is a within-tier
-  discriminator — start with the moneyline-implied probability, which is verified present on every
-  league's odds payload.
+- **A within-tier discriminator for soccer and hockey.** The alert and watch colour layer
+  itself shipped on 2026-12-05. What is still open is underneath it: under equal footing those
+  two sports flood Tier 1 — measured 55–69% and 42.6%, against 17–27% for every
+  continuous-margin sport — because one goal is the smallest non-zero margin there is, so
+  every tied game is Tier 1 and there is nothing to order them by. The 2026-12-07 expansion
+  made this **four times bigger**: twelve soccer leagues and four hockey leagues now, where
+  there were three and one. This is the largest open problem in the app. The fix is a
+  within-tier discriminator; start with the moneyline-implied probability, which is verified
+  present on every priced league's odds payload — though none of the leagues added on
+  2026-12-07 is priced at all, so those need something else.
 - **Reach constants for the NBA, NCAAW and WNBA.** The ones in `leagues.js` are derived
   from measured margin volatility, not calibrated. NCAAM's are the real thing, and the G
   League's rest on a real measurement too — sd 13.70 over 133 games, which is almost exactly
