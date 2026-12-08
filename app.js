@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '19';
+const APP_VERSION = '20';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -667,15 +667,19 @@ function fractionLeft(g) {
   // Golf: how much of TODAY'S round is left, since broadcastMinutes is one day's coverage.
   // The last group on the course decides when the telecast ends, which is what `holesLeft`
   // already measures.
-  if (isBoard(g)) return Math.max(0, Math.min(1, g.holesLeft / (L.holes || 18)));
+  /* Golf: how much of TODAY'S round is left, since broadcastMinutes is one day's coverage.
+   * Where the tour sends no holes — the DP World Tour never does, the LPGA mostly does not —
+   * there is no in-round progress to read, so fall back to the event's own date window, the
+   * same signal team match play uses. Without this those tournaments reported zero holes left
+   * and sorted as though they were about to finish, for four days. */
+  if (isBoard(g)) {
+    if (g.holesKnown) return Math.max(0, Math.min(1, g.holesLeft / (L.holes || 18)));
+    return windowFractionLeft(g);
+  }
   /* Team match play carries no progress at all — no linescores, no session, period is always
    * 1 — so the only honest signal is where we are in the event's own window. It runs three or
    * four days, which puts the Sunday singles near the end and sorts them up the board. */
-  if (isMatch(g)) {
-    const w = g.window;
-    if (!w || !(w.end > w.start)) return 0.5;
-    return Math.max(0, Math.min(1, (w.end - Date.now()) / (w.end - w.start)));
-  }
+  if (isMatch(g)) return windowFractionLeft(g);
   if (L.clock === 'up') return Math.max(0, (L.regMinutes - soccerMinute(g)) / L.regMinutes);
   if (L.clock === 'innings') {
     const total = L.regPeriods * 2 * L.outsPerInning;
@@ -702,6 +706,14 @@ function fractionLeft(g) {
  * This carries the whole ordering inside a tier, because Zane chose pure equal footing: there
  * is no per-league prominence weight, by decision. Do not add one.
  */
+// How far through a multi-day event we are, by its own start and end. The only progress
+// signal available for team match play and for tours that send no hole detail.
+function windowFractionLeft(g) {
+  const w = g.window;
+  if (!w || !(w.end > w.start)) return 0.5;
+  return Math.max(0, Math.min(1, (w.end - Date.now()) / (w.end - w.start)));
+}
+
 function throughFraction(g) {
   if (g.state !== 'in') return 1;
   return 1 - fractionLeft(g);
@@ -1523,6 +1535,9 @@ function posText(g, p) {
 function thruText(g, p) {
   if (p.note) return p.note;                        // MC, WD, DQ
   if (g.state === 'post') return '';
+  // A tour that sends only round totals knows nothing about holes. Say nothing rather than
+  // inventing a number — this column used to read "18" for everyone, all tournament.
+  if (!g.holesKnown) return '';
   if (!p.round || p.thru === 0) return '--';
   return p.thru >= (L_OF(g).holes || 18) ? 'F' : `${p.thru}`;
 }
@@ -1568,7 +1583,17 @@ function playerRow(g, p, isFav, starred) {
 function golfStatusHtml(g) {
   if (g.state === 'post') return '<span class="q">Final</span>';
   if (g.state === 'in') {
-    return `<span class="q">R${g.round}</span><span class="clock">thru ${g.thru}</span>`;
+    return g.holesKnown
+      ? `<span class="q">R${g.round}</span><span class="clock">thru ${g.thru}</span>`
+      : `<span class="q">R${g.round}</span>`;
+  }
+  /* Without hole detail there is no way to tell a finished round from one being played: the
+   * feed reads "Round 1 - Play Complete" for as long as round 2 is going on. So say what is
+   * actually known — these are the standings after round 1 — rather than asserting that
+   * nothing is happening. */
+  if (!g.holesKnown && g.round) {
+    // The card already carries the tournament name; no second line needed.
+    return `<span class="q">After R${g.round}</span>`;
   }
   // A tournament that has started but has no round being played. It is NOT upcoming -- it is
   // three days underway -- so say so plainly, because the section heading above it says

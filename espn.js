@@ -333,14 +333,19 @@ const ESPN = (() => {
   function parsePlayer(c) {
     const a = c.athlete || {};
     const rounds = c.linescores || [];
-    // The last round with any holes in it is the one being played (or the last completed).
-    // A FINISHED tournament drops the per-hole arrays entirely and keeps only each round's
-    // total, so fall back to the last round carrying a score, thru 18.
-    let round = 0, thru = 0;
+    /* The last round with any holes in it is the one being played (or the last completed).
+     *
+     * Not every tour sends holes. Measured across the 2026 season: the PGA Tour does on 53 of
+     * 53 events, the LPGA on 4 of 30, the DP World Tour on 0 of 5. And a finished tournament
+     * drops the arrays even where they existed. So "no holes" has to mean UNKNOWN rather than
+     * eighteen — claiming thru 18 told the board every player had finished while a round was
+     * still being played, which is what made the DP World card read "between rounds" for four
+     * days straight. */
+    let round = 0, thru = 0, holesKnown = false;
     rounds.forEach((r, i) => {
       const n = (r.linescores || []).length;
-      if (n) { round = i + 1; thru = n; }
-      else if (r.displayValue != null && round < i + 1) { round = i + 1; thru = 18; }
+      if (n) { round = i + 1; thru = n; holesKnown = true; }
+      else if (r.displayValue != null && round < i + 1) { round = i + 1; thru = 0; }
     });
     const st = ((c.status || {}).type || {});
     return {
@@ -353,7 +358,7 @@ const ESPN = (() => {
       // To par for each round, so a comeback can be measured against the 54-hole standings.
       rounds: rounds.map(r => toPar(r.displayValue)),
       pos: Number(c.order) || 0,
-      round, thru,
+      round, thru, holesKnown,
       // "MC", "WD", "DQ" arrive as a status description when ESPN sets one.
       note: /cut|withdraw|disqualif/i.test(st.description || '')
         ? (st.description || '').slice(0, 2).toUpperCase() : '',
@@ -372,8 +377,10 @@ const ESPN = (() => {
 
     // Holes left TODAY, which is what the combined sort needs: the last group on the course
     // decides when coverage ends, so it is the smallest `thru` among players still going.
+    // Only meaningful where the tour actually sends holes.
+    const holesKnown = players.some(p => p.holesKnown);
     const onCourse = players.filter(p => !p.note && p.round);
-    const minThru = onCourse.length ? Math.min(...onCourse.map(p => p.thru)) : 0;
+    const minThru = holesKnown && onCourse.length ? Math.min(...onCourse.map(p => p.thru)) : 0;
 
     return {
       id: String(ev.id),
@@ -387,7 +394,11 @@ const ESPN = (() => {
       statusDetail: compType.detail || compType.shortDetail || '',
       round: Math.max(1, ...players.map(p => p.round), 1),
       thru: minThru,
-      holesLeft: state === 'in' ? Math.max(0, (L.holes || 18) - minThru) : 0,
+      holesKnown,
+      holesLeft: state === 'in' && holesKnown ? Math.max(0, (L.holes || 18) - minThru) : 0,
+      // The event's own dates, which is the only progress signal a totals-only tour gives.
+      window: { start: new Date(comp.startDate || ev.date),
+                end: new Date(comp.endDate || ev.endDate || ev.date) },
       name: ev.shortName || ev.name || '',
       fullName: ev.name || '',
       players,

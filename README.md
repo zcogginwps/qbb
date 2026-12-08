@@ -87,6 +87,21 @@ returns the entire field with every hole already played, so none of this costs a
 A tournament that has started but has no round being played reads **Between rounds**, and stays
 out of Live on purpose: nothing is on, and the board's job is telling you what to turn on.
 
+**Not every tour sends hole-by-hole scores**, and that is not the same as being late.
+Measured across 2026: the PGA Tour sends them on 53 of 53 events, the LPGA on 4 of 30, the
+DP World Tour on 0 of 5. Those tours post round TOTALS only, so during a round there is
+genuinely nothing to read — the feed says "Round 1 - Play Complete" for as long as round 2 is
+being played.
+
+So "no holes" means **unknown**, never eighteen. Claiming thru 18 told the board every player
+had finished while a round was still going: the card read "Between rounds" for four days
+straight and the tournament sorted as though it were about to end. Now the thru column is
+blank, the status reads "After R2" — which is what is actually known, the standings after
+round 2 — and ordering falls back to the event's own date window, the same signal team match
+play uses. A tour that does send holes is unaffected and still reads "R3 · thru 11".
+
+This is detected per event, not per tour, because the LPGA is mixed.
+
 **Golf's two final indicators.** A tournament has no opponent, so Upset and Close call stay
 off — but Comeback win and Blowout win need none, and were hardcoded false in `flagsFor` and
 so never fired at all until 2026-12-07.
