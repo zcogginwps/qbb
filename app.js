@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '23';
+const APP_VERSION = '24';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -39,8 +39,26 @@ const lkey = (lg, k) => `${lg}.${k}`;           // per-league namespace
 const lget = (lg, k, fb) => store.get(lkey(lg, k), fb);
 const lset = (lg, k, v) => store.set(lkey(lg, k), v);
 
-/* ---------- selection state ---------- */
-let enabled = new Set(store.get('enabled', LEAGUE_DEFAULT).filter(k => LEAGUES[k]));
+/* ---------- selection state ----------
+ * The saved league list follows the DEFAULT forward, but only while it is still the default.
+ *
+ * Changing LEAGUE_DEFAULT alone would have changed nothing for anybody already running the
+ * app, since their list is saved; and overwriting a saved list outright would throw away a
+ * choice somebody actually made. So a saved list that matches the previous default exactly —
+ * which means it was never touched — is replaced, and one that differs by even a single
+ * league is left alone. Versioned, so it happens once.
+ */
+function migrateLeagues(saved) {
+  if (saved === null) return LEAGUE_DEFAULT;
+  if (store.get('leagues_v', 1) >= LEAGUE_SETTINGS_V) return saved;
+  store.set('leagues_v', LEAGUE_SETTINGS_V);
+  const same = saved.length === LEAGUE_WAS_DEFAULT.length
+    && LEAGUE_WAS_DEFAULT.every(k => saved.includes(k));
+  if (!same) return saved;                       // the user chose this; leave it
+  store.set('enabled', LEAGUE_DEFAULT);
+  return LEAGUE_DEFAULT;
+}
+let enabled = new Set(migrateLeagues(store.get('enabled', null)).filter(k => LEAGUES[k]));
 if (!enabled.size) enabled = new Set(LEAGUE_DEFAULT);
 let combine = store.get('combine', false);
 let single = store.get('single', null);
@@ -97,6 +115,8 @@ function gameVisible(g) {
 }
 function saveSelection() {
   store.set('enabled', [...enabled]);
+  // Any save is the user's own choice, so the list stops following the default from here.
+  store.set('leagues_v', LEAGUE_SETTINGS_V);
   store.set('combine', combine);
   store.set('single', single);
   store.set('multi', [...multi]);

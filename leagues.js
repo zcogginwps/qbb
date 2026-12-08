@@ -805,13 +805,29 @@ const LEAGUE_ORDER = [
   'pga', 'lpga', 'dpwt', 'kft', 'pgac',
 ];
 
-/* What a FRESH install starts with: the eleven leagues and three golf tours the app shipped
- * with. Everything added in the multi-sport pass of 2026-12-07 is off until the user ticks it
- * in Settings, because the combined board gives every checked league equal footing — turning
- * on thirty-nine leagues at once would bury the NFL under college volleyball. An existing
- * install has its own saved list and is not touched. */
-const LEAGUE_DEFAULT = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'mlb',
-                        'mls', 'epl', 'ucl', 'pga', 'lpga', 'dpwt'];
+/* What a FRESH install starts with. Everything else is off until the user ticks it in
+ * Settings, because the combined board gives every checked league equal footing — turning on
+ * thirty-nine leagues at once would bury the NFL under college volleyball.
+ *
+ * HOCKEY AND SOCCER ARE OFF BY DEFAULT, Zane's call 2026-12-07, and it is the ordering that
+ * decides it rather than taste. A tie is the smallest margin either sport has, so every level
+ * game is Tier 1 and nothing separates them: measured, 55-69% of soccer and 42.6% of hockey
+ * sit in the top tier against 17-27% for every sport with a continuous margin. On a combined
+ * board that is a wall of cards in front of everything else. Somebody who wants them turns
+ * them on and accepts that, which is a choice the app should not make for a new user.
+ *
+ * This is not a fix for the flood — see the README's open items — it is the default not
+ * walking into it. */
+const LEAGUE_DEFAULT = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'mlb',
+                        'pga', 'lpga', 'dpwt'];
+
+/* The default as it stood before 2026-12-07, which is what an install that has never been
+ * touched still has saved. See LEAGUE_SETTINGS_V in app.js: a saved list that matches this
+ * EXACTLY was never chosen by anybody, so it follows the default forward. A list that differs
+ * by even one league is the user's own and is left alone. */
+const LEAGUE_WAS_DEFAULT = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'mlb',
+                            'mls', 'epl', 'ucl', 'pga', 'lpga', 'dpwt'];
+const LEAGUE_SETTINGS_V = 2;
 
 for (const key of LEAGUE_ORDER) LEAGUES[key].key = key;
 for (const key of LEAGUE_ORDER) {

@@ -56,11 +56,25 @@ feed has to be droppable in without touching the rules. If you are about to type
 | Tennis | ATP, WTA |
 | Golf | PGA, LPGA, DP World, Korn Ferry, PGA Tour Champions |
 
-A **fresh install starts on the original fourteen** — the eleven team leagues plus the three
-golf tours the app shipped with — and everything added in the multi-sport pass of 2026-12-07
-is off until you tick it. That is not timidity: the combined board gives every checked league
-equal footing, so turning on thirty-nine at once would bury the NFL under college volleyball.
-An existing install keeps whatever it had.
+A **fresh install starts on ten**: the NFL, college football, the NBA, men's and women's
+college basketball, the WNBA, MLB and the three golf tours. Everything else is off until you
+tick it, because the combined board gives every checked league equal footing and turning on
+thirty-nine at once would bury the NFL under college volleyball.
+
+**Hockey and soccer are off by default**, which is the ordering deciding it rather than taste.
+A tie is the smallest margin either sport has, so every level game is Tier 1 and nothing
+separates them: 55–69% of soccer and 42.6% of hockey sit in the top tier, against 17–27% for
+every sport with a continuous margin. On a combined board that is a wall of cards in front of
+everything else. Somebody who wants them turns them on and accepts that, which is not a choice
+to make for a new user. It is not a fix for the flood — see the open items — it is the default
+not walking into it.
+
+An **existing install follows the default forward, but only while it is still the default.**
+Changing `LEAGUE_DEFAULT` alone would have changed nothing for anybody already running the app,
+since their list is saved; overwriting a saved list outright would throw away a choice somebody
+actually made. So a saved list matching the *previous* default exactly — which means it was
+never touched — is replaced, and one that differs by a single league is left alone. Versioned
+under `leagues_v`, and any save from Settings opts out of it permanently.
 
 Settings controls which leagues exist in the app at all, grouped by sport with a count per
 sport; the league dropdown picks between the ones you kept, with a **Combine Selected
