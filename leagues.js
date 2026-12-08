@@ -197,29 +197,44 @@ const ALERTS = {
  * added in the multi-sport pass, so there is no market half to test. Those leagues fall back
  * to the margin alone, exactly as golf does, and a bare margin has to be calibrated or the
  * badge stops meaning anything: women's college lacrosse at the sport's nine goals fired on
- * 34.5% of games. Every threshold below is the 95th percentile of that league's own 2026
- * final margins, rounded, so Blowout Win lands in the same few-percent band it has in golf
- * (4.8%), volleyball (5.9%) and tennis (5.5%).
+ * 34.5% of games. Every threshold below is the 95th percentile of that league's own final
+ * margins over a WHOLE season, rounded, so Blowout Win lands in the same few-percent band it
+ * has in golf (4.8%), volleyball (5.9%) and tennis (5.5%).
  *
- * Women's college basketball is in the same position and is deliberately NOT changed here.
- * Its blowout test has never fired, and its 95th percentile is a 57-point win — a number that
- * is correct for that league and would read as nonsense on a card. That is Zane's call, not
- * one to make in passing.
+ * A whole season, because part of one lies. The first pass measured the G League and both
+ * college hockey leagues over their opening weeks and women's college basketball over three
+ * November weeks, and every one of those numbers came out too high: non-conference play is
+ * far more lopsided than conference play, by 21.8 points against 13.8 in the women's game. If
+ * you re-measure one of these, sample the season end to end.
+ *
+ * Women's college basketball is in the same position — ESPN prices only about one game in
+ * eight, so its blowout test had never fired either — and Zane turned it on, 2026-12-07.
+ *
+ * Its number was measured twice, which matters. A three-week November sample put the 95th
+ * percentile at 57 points, and that is an artefact of WHEN it was taken: non-conference play
+ * averages a 21.8-point margin against conference play's 13.8. Over the whole 2026 season,
+ * n=5,141, the 95th percentile is 46 and 57 would have fired on 2.2%. Forty-five is 5.4%.
+ * Expect it to be commoner than that in November and rarer in March, which is the league and
+ * not the threshold.
  */
 const ALERT_OVERRIDE = {
   nba:    { late: 5 / 48 },
   // measured n=43,  mean 9.7,  p95 19 -> 21, which is three scores
   ufl:    { blowoutNoLine: true, blowoutMargin: 21 },
-  // measured n=143, mean 12.3, p95 34
-  gleague:{ blowoutNoLine: true, blowoutMargin: 35 },
-  // the PWHL's own p95 is 4 but over 18 games, so it borrows the men's college number
+  gleague:{ blowoutNoLine: true, blowoutMargin: 30 },  // n=784,  p95 30 -> 5.7%
+  /* Hockey is the one place the band cannot be hit, because goals are integers: the step from
+   * four to five is the step from 13.5% to 1.5%. Five is the rarer side on purpose — a badge
+   * that over-fires is worse than one that under-fires — and it keeps all three hockey
+   * leagues on one number. PWHL n=133, men's college n=1,149, women's college n=814. */
   pwhl:   { blowoutNoLine: true, blowoutMargin: 5 },
-  ncaamh: { blowoutNoLine: true, blowoutMargin: 5 },   // n=232, p95 5
-  ncaawh: { blowoutNoLine: true, blowoutMargin: 7 },   // n=210, p95 7
+  ncaamh: { blowoutNoLine: true, blowoutMargin: 5 },   // p95 5 -> 7.8%
+  ncaawh: { blowoutNoLine: true, blowoutMargin: 7 },   // p95 6, but seven is 4.8%
   cbase:  { blowoutNoLine: true, blowoutMargin: 13 },  // n=1884, p95 13
   csoft:  { blowoutNoLine: true, blowoutMargin: 11 },  // n=1293, p95 11
   ncaams: { blowoutNoLine: true, blowoutMargin: 4 },   // n=692, p95 4
   ncaaws: { blowoutNoLine: true, blowoutMargin: 5 },   // n=984, p95 5
+  // n=5,141 over the whole 2026 season, p95 46 -> 45, which fires on 5.4%
+  ncaaw:  { blowoutNoLine: true, blowoutMargin: 45 },
   // lacrosse already carries noLine at the sport level; only the width differs by league
   ncaaml: { blowoutMargin: 15 },   // n=289, p95 15 (nine fired on 21.5%)
   ncaawl: { blowoutMargin: 17 },   // n=594, p95 17 (nine fired on 34.5%)

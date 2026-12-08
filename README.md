@@ -250,16 +250,27 @@ code for weeks.
 So those leagues test the margin alone, as golf does, and a bare margin has to be calibrated
 or the badge stops meaning anything: women's college lacrosse at the sport's nine goals fired
 on **34.5%** of games. Every threshold in `ALERT_OVERRIDE` is the 95th percentile of that
-league's own 2026 final margins, rounded, which puts Blowout win at 2.5–9.1% across all of
-them. Lacrosse is the reason overrides exist at the league level rather than the sport's: the
+league's own final margins over a **whole season**, rounded, which puts Blowout win in the
+2.5–9.1% band across all of them. A whole season because part of one lies: the first pass
+measured the G League and both college hockey leagues over their opening weeks and every
+number came out too high, because non-conference play is far more lopsided than conference
+play. Hockey is the one place the band cannot be hit at all — goals are integers and the step
+from four to five is the step from 13.5% to 1.5%, so all three hockey leagues sit on five, the
+rarer side. Lacrosse is the reason overrides exist at the league level rather than the sport's: the
 college margins are half again as wide as the PLL's (sd 4.42 and 5.03 against 3.32), so the
 tier unit genuinely differs between leagues of one sport, and the legend says so rather than
 quoting the first league's number for all three.
 
-**Women's college basketball is in the same position and was deliberately left alone.** Its
-blowout test has never fired either, but its 95th-percentile margin is a **57-point** win —
-a number that is correct for that league and would read as nonsense on a card. That is a call
-for Zane, not one to make in passing.
+**Women's college basketball was in the same position**, since ESPN prices only about one
+game in eight there, and Zane turned it on on 2026-12-07 at **45 points**.
+
+Its number is worth reading twice, because the first one was wrong. A three-week November
+sample put the 95th percentile at 57 — an artefact of *when* it was taken, since non-conference
+play averages a 21.8-point margin against conference play's 13.8. Over the whole 2026 season
+(n=5,141) the 95th percentile is 46 and 57 would have fired on 2.2%. Forty-five fires on 5.4%.
+Expect it commoner than that in November and rarer in March; that is the league, not the
+threshold. The same seasonality applies to every number in `ALERT_OVERRIDE` — they are
+full-season figures, so sample a full season if you ever re-measure one.
 
 **Alerts and watches.** Two flashing alerts, four live edges, four final edges, plus delayed
 and new-game — the college football app's scheme, ported with its colours and its football
