@@ -48,6 +48,19 @@
  * more than NCAAM but its margins are only ~19% wider, so a points-total scaling would make
  * NBA Tier 1 far too wide.
  */
+/* `div` is the one constant that is anchored rather than scaled, and it has to be.
+ *
+ * It sets how fast reach GROWS early — reach is total/div until it hits the cap — which is
+ * what gives the curve its hump: tight at the tip-off, widest through the middle, then
+ * tapering as the clock takes over. The NCAAM app's value is 7, chosen so reach reaches the
+ * cap once about 70 points are on the board, which is 47.3% of an expected 148. Deriving it
+ * as expectedTotal / (2 * cap) — reach caps exactly at halfway — looked equivalent and gave
+ * 7.40 instead, which made QBB a little tighter than the original through the eleventh to
+ * nineteenth minute (at minute 16 the Tier 1 limit was 7 points rather than 8). Small, but it
+ * is a drift from an app that was calibrated on 499 real game timelines, and the rule here is
+ * to port that one verbatim. Caught 2026-12-07.
+ */
+const CAP_AT_FRACTION = 70 / 148;      // NCAAM's 7, expressed so the other leagues can share it
 function reachFor(sd, regMinutes, expectedTotal) {
   const cap = 0.743 * sd;
   return {
@@ -56,7 +69,7 @@ function reachFor(sd, regMinutes, expectedTotal) {
     base: 0.186 * sd,
     perMin: (4.46 * sd) / regMinutes,
     always: Math.round(0.371 * sd),
-    div: expectedTotal / (2 * cap),
+    div: (CAP_AT_FRACTION * expectedTotal) / cap,
     cuts: [1.0, 2.0, 3.2],
     slack: 0.10,
   };

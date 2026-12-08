@@ -89,6 +89,38 @@ what is still in reach, so its tier moves with the clock as well as the score. S
 steps push their deepest one down the shared 1–6 scale, so a blowout drops about as far whatever
 the sport.
 
+**Basketball's reach is a hump, not a slope**, and that is the whole point of it. Reach is
+`min(max(total / 7, 6), 10, 1.5 × minutes left + 2.5)` — three terms, and which one binds
+changes as the game goes:
+
+| Minute | Reach | Biggest lead still in Tier 1 |
+|---|---|---|
+| 1–11 | 6.0 | **6** |
+| 13 | 6.9 | 7 |
+| 15 | 8.0 | 8 |
+| 17 | 9.1 | 9 |
+| 19–35 | 10.0 | **10** |
+| 36 | 8.5 | 8 |
+| 37 | 7.0 | 7 |
+| 38–39 | 5.5, 4.0 | **5** (the always-in-reach floor) |
+
+So a team up ten two minutes in is **out** of Tier 1, and a game that drifts to nine points by
+half time is **still in it** with a half to play. Early, before many points are on the board,
+close has to mean closer; through the middle anything under ten is in reach whatever the
+clock; at the end the clock takes over. That is why the board is not simply "the tightest
+score first" — a three-point game in the opening minute is not the story a three-point game
+with ninety seconds left is.
+
+`div`, the 7 in that formula, is **anchored to the NCAAM app rather than scaled** like the
+other constants. It sets how fast reach grows early, which is what gives the curve its hump,
+and 7 means reach reaches the cap once about 70 points are on the board — 47.3% of an expected
+148. Deriving it as `expectedTotal / (2 × cap)`, so reach caps exactly at halfway, looked
+equivalent and gave 7.40, which made QBB tighter than the original through the eleventh to
+nineteenth minute: a Tier 1 limit of 7 points at minute 16 rather than 8. Small, but a drift
+from an app calibrated on 499 real game timelines. Fixed 2026-12-07; NCAAM now reproduces all
+six of the original's constants exactly, and the other four basketball leagues scale off the
+same anchor.
+
 **Ordering.** Starred games, then tier, then **how far through the game is**, as a fraction,
 then margin. Half time is half time whatever the sport, and an NFL game starting the fourth
 quarter sits beside a college basketball game with ten minutes left — both three quarters done.
