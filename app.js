@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '16';
+const APP_VERSION = '17';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -203,13 +203,24 @@ const ODDS_RETRY_MS = 10 * 60 * 1000;
  */
 const tvOpen = new Set();          // which TV groups are expanded in Settings
 let tvOnly = store.get('tv_only', false);
-// Stored as SERVICE keys. tvMigrate expands any group keys left over from the old
-// single-level settings, so an existing user keeps what they had.
-let tvPkgs = new Set(tvMigrate(store.get('tv_pkgs', TV_DEFAULT)));
+/* Stored as SERVICE keys. Settings written by an older build are migrated ONCE and written
+ * back, which matters because the old key names and the new ones overlap: `espn` used to mean
+ * the whole ESPN family and now means the single channel. Migrating on every load would keep
+ * re-adding ESPN2 and ESPNU to somebody who had deliberately turned them off. */
+let tvPkgs = new Set((() => {
+  const saved = store.get('tv_pkgs', null);
+  if (saved === null) return TV_DEFAULT;
+  if (store.get('tv_v', 1) >= TV_SETTINGS_V) return saved.filter(k => TV_SERVICE[k]);
+  const migrated = tvMigrate(saved);
+  store.set('tv_pkgs', migrated);
+  store.set('tv_v', TV_SETTINGS_V);
+  return migrated;
+})());
 let tvFavOverride = store.get('tv_fav_override', true);
 function saveTv() {
   store.set('tv_only', tvOnly);
   store.set('tv_pkgs', [...tvPkgs]);
+  store.set('tv_v', TV_SETTINGS_V);
   store.set('tv_fav_override', tvFavOverride);
 }
 function passesTv(g) {

@@ -145,90 +145,118 @@ const ESPN = (() => {
     return geo ? geo.media.shortName : '';
   }
 
-  /* Which SERVICE a network string belongs to. Rules are ordered and the first match wins,
-   * so the specific cases come before the general ones: SECN+ is ESPN+ and not the SEC
-   * Network, "NBC Sports Bay Area" is a regional network and not NBC.
+  /* Which SERVICE a network string belongs to. Ordered; first match wins, so the specific
+   * cases come before the general ones. That ordering is load-bearing and several of these
+   * rules exist only because it was got wrong:
    *
-   * Built from a survey of 193 distinct strings across all leagues (2026-12-03), re-run over
-   * five sample days (2026-12-05, 120 strings, 650 sightings). Anything unmatched falls to
-   * 'otherstream' rather than being dropped.
+   *   "NBC Sports BA" is the Bay Area regional network, NOT NBC. It was reading as broadcast.
+   *   "Fox 8", "Fox 9+", "FOX32" are local affiliates, NOT the Fox network.
+   *   "CACC Network" is a Division II conference, NOT the ACC Network.
+   *   "WNBA League Pass" was being swallowed by the NBA League Pass rule.
+   *   "Hudl.com" and "BSUBulldogs.com" are college streams, not MLB club services.
    *
-   * Service granularity, not package granularity: having MLB.TV says nothing about whether
-   * you have NHL Power Play, and having one regional network says nothing about the others.
+   * Checked against all 200 distinct strings in a 1,020-game survey (2026-12-07). Anything
+   * unmatched falls to 'otherstream', which is on by default.
    */
   const NETWORK_RULES = [
-    // --- out-of-market passes, before anything that shares a word with them ---
-    [/league pass|NBA League/i,                                  'nbapass'],
-    [/^MLB\.TV$|^MLB\.TV/i,                                      'mlbtv'],
-    [/NHL\.TV|power play/i,                                      'nhlpass'],
-    [/WNBA League|WNBA LP/i,                                     'wnbapass'],
-    [/^NFL\+|NFL Plus/i,                                         'nflplus'],
-    // --- league-owned CABLE channels: these are not the passes above ---
-    [/^NBA TV$/i,                                                'nbatv'],
-    [/^MLB Net/i,                                                'mlbnet'],
-    [/^NHL Net/i,                                                'nhlnet'],
-    [/^NFL Net|^NFL Network/i,                                   'nflnet'],
+    // --- out-of-market passes. WNBA before NBA, or "WNBA League Pass" matches the NBA rule.
+    [/WNBA League|WNBA LP/i,                                      'wnbapass'],
+    [/league pass|NBA League/i,                                   'nbapass'],
+    [/^MLB\.TV/i,                                                 'mlbtv'],
+    [/NHL\.TV|power play/i,                                       'nhlpass'],
+    [/^NFL\+|NFL Plus/i,                                          'nflplus'],
+    // --- league-owned CABLE channels, not the passes above ---
+    [/^NBA TV$/i,                                                 'nbatv'],
+    [/^MLB Net/i,                                                 'mlbnet'],
+    [/^NHL Net/i,                                                 'nhlnet'],
+    [/^NFL Net|^NFL Network/i,                                    'nflnet'],
+    // --- clubs selling direct. Before the generic .com / app rules below, and before the
+    //     regional networks, since several share a city name with one.
+    [/^Angels\.TV/i, 't_angels'], [/BravesVision/i, 't_braves'], [/^Brewers\.TV/i, 't_brewers'],
+    [/^Cardinals\.TV/i, 't_cardinals'], [/^DBACKS\.TV/i, 't_dbacks'], [/^CLEGuardians\.TV/i, 't_guardians'],
+    [/^Mariners\.TV/i, 't_mariners'], [/^Marlins\.TV/i, 't_marlins'], [/^Nationals\.TV/i, 't_nationals'],
+    [/^Padres\.TV/i, 't_padres'], [/^Rays\.TV/i, 't_rays'], [/^Reds\.TV/i, 't_reds'],
+    [/^Rockies\.TV/i, 't_rockies'], [/^Royals\.TV/i, 't_royals'], [/^Tigers\.TV/i, 't_tigers'],
+    [/^Twins\.TV/i, 't_twins'],
+    [/BlazerVision/i, 't_blazers'], [/^Bucks App/i, 't_bucks'], [/ClipperVision/i, 't_clippers'],
+    [/^Jazz\+/i, 't_jazz'], [/^MavsTV/i, 't_mavs'], [/^Pelicans\.com/i, 't_pelicans'],
+    [/^Suns Live/i, 't_suns'], [/^Thunder App/i, 't_thunder'],
+    [/Liberty Live/i, 't_liberty'], [/^Merc\+/i, 't_mercury'],
+    [/^Blues App/i, 't_blues'], [/^Mammoth\+/i, 't_mammoth'], [/^Victory\+/i, 't_victory'],
     // --- standalone streamers ---
-    [/ESPN\+|ESPN ?Unlmtd|^ESPN3|SECN\+|ACCNX|ACCN Extra|B1G\+|MW\+|ESPNU\+|Big Ten Plus/i, 'espnplus'],
-    [/peacock/i,                                                 'peacock'],
-    [/paramount/i,                                               'paramount'],
-    [/prime video|^amazon/i,                                     'prime'],
-    [/MLS Season Pass/i,                                         'mlspass'],
-    [/apple tv/i,                                                'appletvbase'],
-    [/netflix/i,                                                 'netflix'],
-    [/^max$|hbo/i,                                               'max'],
-    [/disney\+/i,                                                'disney'],
-    // --- conference networks ---
-    [/^BTN$|B1G Network|Big Ten Network/i,                       'btn'],
-    [/SEC Network/i,                                             'secn'],
-    [/ACC Network/i,                                             'accn'],
-    [/Pac-12 Net/i,                                              'pac12'],
-    [/MEAC Network|Summit League|Patriot League|NEC Front Row|Ivy League|ASUN|Big Sky TV|SWAC/i, 'confother'],
-    /* Regional sports networks come BEFORE the broadcast rules: "NBC Sports Bay Area" is an
-     * RSN, not NBC, and matching on the leading "NBC" would have put it on broadcast TV.
-     * The bare team codes (CBJNHL, CARNHL, MINNHL) are NHL regional feeds. */
+    [/ESPN ?Unlmtd|ESPN Unlimited/i,                              'espnunlimited'],
+    [/ESPN\+|^ESPN3|SECN\+|ACCNX|ACCN Extra|B1G\+|MW\+|ESPNU\+|Big Ten Plus/i, 'espnplus'],
+    [/peacock/i,                                                  'peacock'],
+    [/paramount/i,                                                'paramount'],
+    [/prime video ?\(|prime video-/i,                             'primelocal'],
+    [/prime video|^amazon/i,                                      'prime'],
+    [/MLS Season Pass/i,                                          'mlspass'],
+    [/apple tv/i,                                                 'appletvbase'],
+    [/netflix/i,                                                  'netflix'],
+    [/^max$|hbo/i,                                                'max'],
+    // --- conference networks. CACC is a Division II conference, so it must lose to the
+    //     smaller-conference rule rather than win on the letters "ACC".
+    [/^CACC|MEAC Network|Summit League|Patriot League|NEC Front Row|Ivy League|ASUN|Big Sky TV|SWAC/i, 'confother'],
+    [/^BTN$|B1G Network|Big Ten Network/i,                        'btn'],
+    [/SEC Network/i,                                              'secn'],
+    [/ACC Network/i,                                              'accn'],
+    [/Pac-12 Net/i,                                               'pac12'],
+    /* Regional networks come BEFORE the broadcast rules. "NBC Sports BA" is the Bay Area
+     * regional network and matching on its leading "NBC" put it on broadcast TV, which told
+     * anyone with an antenna they could watch a game they cannot. The bare team codes
+     * (CBJNHL, CARNHL, MINNHL) are NHL regional feeds. */
     [/Bally|FanDuel S/i,                                          'bally'],
-    [/NBC Sports (Bay|Phil|Boston|Cali|Chic|Wash)/i,             'nbcregional'],
-    [/NESN/i,                                                    'nesn'],
-    [/^SNY$|SportsNet|^SNLA|^ROOT/i,                             'sportsnet'],
-    [/MASN/i,                                                    'masn'],
-    [/Marquee/i,                                                 'marquee'],
-    [/^CHSN/i,                                                   'chsn'],
-    [/MNMT|Monumental/i,                                         'monumental'],
-    [/Altitude/i,                                                'altitude'],
-    [/Space City/i,                                              'spacecity'],
-    [/Spectrum/i,                                                'spectrum'],
-    [/Scripps/i,                                                 'scripps'],
-    [/Midco/i,                                                   'midco'],
-    [/^YES$/i,                                                   'yes'],
-    [/^MSG|MSGSN/i,                                              'msg'],
-    [/^DAZN/i,                                                   'dazn'],
-    [/NHL$|^DSN$|^ABTV$|^ERADM$|^GCSEN$|^TSN|Sports ?Net(work)?$|^BN\+$/i, 'rsnother'],
-    // --- team-run direct services, grouped by league ---
-    [/\.TV$/i,                                                   'mlbteam'],
-    [/MavsTV|Jazz\+|Thunder App|^Grizz|^Suns Live/i,             'nbateam'],
-    [/Victory\+|Mammoth\+/i,                                     'nhlteam'],
-    [/Liberty Live|Merc\+/i,                                     'wnbateam'],
-    [/\.com$|\bApp$|Vision$|\+ ?[A-Z]{2,3}$/i,                   'mlbteam'],
-    // --- broadcast: local affiliates first, then the networks themselves ---
-    [/^[KW][A-Z]{2,4}\b|-TV\b|News First$|Family \d|^Vegas \d|^Utah \d|The Spot|^Gray Media$|^MyMi$|^PTB Live$/, 'localtv'],
-    [/^(Telemundo|Universo|Tele|Univision|FOX Deportes)\b/i,     'spanish'],
-    [/^ABC\b/i,                                                  'abc'],
-    [/^CBSSN|^CBS Sports Net/i,                                  'cbssn'],
-    [/^CBS\b/i,                                                  'cbs'],
-    [/^NBCSN/i,                                                  'nbcsn'],
-    [/^NBC\b/i,                                                  'nbc'],
-    [/^FS1|^FS2/i,                                               'fs'],
-    [/^FOX\b/i,                                                  'fox'],
-    [/^CW\b|^The CW/i,                                           'cw'],
+    [/^NBC Sports (BA|CA|BO|Phil|Bay|Boston|Cali|Chic|Wash)/i,    'nbcregional'],
+    [/^SNY$/i,                                                    'sny'],
+    [/SportsNet LA|^SNLA/i,                                       'snla'],
+    [/^ROOT/i,                                                    'root'],
+    [/^Sportsnet/i,                                               'sportsnet'],
+    [/NESN/i,                                                     'nesn'],
+    [/^MSG/i,                                                     'msg'],
+    [/^YES$|DAZN \(YES\)/i,                                       'yes'],
+    [/MASN/i,                                                     'masn'],
+    [/Marquee/i,                                                  'marquee'],
+    [/^CHSN/i,                                                    'chsn'],
+    [/MNMT|Monumental/i,                                          'monumental'],
+    [/Altitude/i,                                                 'altitude'],
+    [/Space City/i,                                               'spacecity'],
+    [/Spectrum/i,                                                 'spectrum'],
+    [/Scripps/i,                                                  'scripps'],
+    [/Midco/i,                                                    'midco'],
+    [/^Rangers Sports/i,                                          'rangerssn'],
+    [/NHL$|^DSN$|^ABTV$|^ERADM$|^GCSEN$|^BN\+$|Sports ?Net(work)?$|Hornets Sports|Tiger Sports/i, 'rsnother'],
+    // --- college streaming. Before the local-affiliate rule, which would eat some of them.
+    [/FloSports/i,                                                'flosports'],
+    [/Digital Network|Sports Network$|^MIAC|^GLVC|^GAC |^UMAC|Conference TV|^CIAA|Network TV|^NSN$|^NCN$|^MEC TV|^SIAC|^CCIW|^Empire 8|^PAC |^North Coast|Roll Rivers|^Centennial|^Central Dutch|^Rock Athletics|Lakeland University/i, 'confdigital'],
+    [/\.com$|^Hudl|BoxCast|Team 1 Sports|BDG Sports|Athletics$|^TCNJ/i,  'schoolsite'],
+    [/YouTube/i,                                                  'youtube'],
+    // --- broadcast: local affiliates first, then the networks themselves. A numbered or
+    //     call-sign channel is a local station even when it carries a network's name.
+    [/^[KW][A-Z]{2,4}\b|-TV\b|News First$|Family \d|^Vegas \d|^Utah \d|The Spot|^Gray Media$|^MyMi$|^PTB Live$|^Arizona|^FOX\d|^Fox \d|^NBC \d|^CBS \d|^ABC \d|^CW [A-Z]/i, 'localtv'],
+    [/^(Telemundo|Universo|Tele|Univision|FOX Deportes)\b/i,      'spanish'],
+    [/^ABC\b/i,                                                   'abc'],
+    [/^CBSSN|^CBS Sports Net/i,                                   'cbssn'],
+    [/^CBS\b/i,                                                   'cbs'],
+    [/^NBCSN/i,                                                   'nbcsn'],
+    [/^CNBC/i,                                                    'cnbc'],
+    [/^NBC\b/i,                                                   'nbc'],
+    [/^FS1/i,                                                     'fs1'],
+    [/^FS2/i,                                                     'fs2'],
+    [/^FOX\b|^Fox\b/,                                             'fox'],
+    [/^CW\b|^The CW/i,                                            'cw'],
     // --- the rest of cable ---
-    [/^ESPN/i,                                                   'espn'],
-    [/^TNT|^TBS|^truTV/i,                                        'turner'],
-    [/^USA\b/i,                                                  'usa'],
-    [/Golf Chnl|Golf Channel/i,                                  'golfch'],
-    // --- other streaming ---
-    [/YouTube/i,                                                 'youtube'],
-    [/FloSports/i,                                               'flosports'],
+    [/^ESPNEWS/i,                                                 'espnews'],
+    [/^ESPNU/i,                                                   'espnu'],
+    [/^ESPN2/i,                                                   'espn2'],
+    [/^ESPN\b/i,                                                  'espn'],
+    [/^TNT/i,                                                     'tnt'],
+    [/^TBS/i,                                                     'tbs'],
+    [/^truTV/i,                                                   'trutv'],
+    [/^USA\b/i,                                                   'usa'],
+    [/Golf Chnl|Golf Channel/i,                                   'golfch'],
+    // --- elsewhere in the world ---
+    [/^TSN|^TVA$|TV Azteca/i,                                     'foreign'],
+    [/^DAZN/i,                                                    'dazn'],
   ];
   function networkPackage(name) {
     for (const [re, key] of NETWORK_RULES) if (re.test(name)) return key;

@@ -131,22 +131,35 @@ and only ever replaced, never cleared, or the dot blinks out between plays. The 
 absolutely positioned in the card's left padding rather than taking a flex slot, because team
 names already truncate on a phone.
 
-**Only televised games.** Settings → TV & Streaming has a master switch and fifteen groups
-covering 61 individual services. Each group expands: one checkbox for "League passes" claimed
-you had all of them, so ticking it because you buy MLB.TV started showing you NHL games you
-cannot watch. Same for regional networks, where you have exactly one, and for cable tiers. The
-group checkbox is a convenience that ticks everything under it; the half-check means some.
+**Only televised games.** Settings → TV & Streaming is **one service per thing you can
+actually subscribe to** — 104 of them across 12 groups. ESPN and ESPN2 are separate because
+they sit in different cable tiers; you get one regional network and not the other nineteen;
+a club's own app is bought from that club alone, so all sixteen MLB team services are listed
+individually. Groups exist only to keep the list scrollable: ticking a group ticks everything
+under it and a half-check means some.
 
-Every network string ESPN returns across all fourteen leagues routes to a real service
-(verified against 120 distinct strings), and anything unrecognised lands in a catch-all that is
-**on by default**, so a new network can never silently hide a game you can watch. Games where
-ESPN lists no network at all are hidden while the filter is on. There is a separate override so
-your favourite teams show up regardless.
+That granularity is the point. With MASN ticked a game on MASN shows; tick NESN instead and
+the same game is hidden. One "regional sports" checkbox could not do that.
 
-NFL Sunday Ticket is deliberately absent: ESPN never emits it — zero sightings in 650 network
-strings — so the checkbox filtered nothing while implying the app knew something about
-out-of-market access that it does not. NBA TV, MLB Network and NHL Network sit under Cable
-rather than League passes, because they are cable channels that happen to be league-owned.
+Built from a survey of 1,020 games across all fifteen feeds and ten sample days — 200 distinct
+network strings, every one of which routes to a real service. `otherstream` is the catch-all
+and is **on by default**, so a network nobody has seen before can never silently hide a game.
+
+The rule order in `NETWORK_RULES` is load-bearing, and several rules exist only because it was
+wrong before: `NBC Sports BA` is the Bay Area regional network and was reading as NBC, telling
+anyone with an antenna they could watch a game they cannot; `Fox 8` and `FOX32` are local
+affiliates, not Fox; `CACC Network` is a Division II conference, not the ACC Network;
+`WNBA League Pass` was being swallowed by the NBA rule; and `Hudl.com` was filed as an MLB club
+service.
+
+Two services are deliberately absent. **Disney+** appeared on 2 games in 1,020 and both were
+also on ESPN — a simulcast, never the only way to watch anything, so the checkbox could only
+mislead. **NFL Sunday Ticket** is never emitted by ESPN at all; out-of-market NFL is handled by
+the "regional" tag on the card.
+
+Saved settings are migrated **once** and written back, under `tv_v`. It has to be once, because
+old key names overlap new ones: `espn` used to mean the whole ESPN family and now means the
+channel, so migrating on every load would keep handing ESPN2 back to somebody who turned it off.
 
 **Rankings.** Settings → Rankings picks the poll per league: AP, Coaches, CFP and CFP Seeds
 for college football, AP and Coaches for college basketball, which is all ESPN publishes.
