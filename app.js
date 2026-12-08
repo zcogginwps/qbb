@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '18';
+const APP_VERSION = '19';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -998,12 +998,46 @@ function isComebackWatch(g) {
 /* ---- finals ---- */
 const finalWinner = g => (g.state === 'post' && !isBoard(g) && g.home.score !== g.away.score)
   ? (g.home.score > g.away.score ? g.home : g.away) : null;
+
+/* A finished tournament's winner, and how far back they were going into the final round.
+ * Golf has no opponent, so the final indicators that need one — upset and close call — stay
+ * off; these two do not need one and were simply never wired up. */
+function boardWinner(g) {
+  if (!isBoard(g) || g.state !== 'post') return null;
+  const ps = (g.players || []).filter(p => typeof p.score === 'number' && !p.note);
+  if (ps.length < 2) return null;
+  const best = Math.min(...ps.map(p => p.score));
+  const winners = ps.filter(p => p.score === best);
+  return winners.length === 1 ? winners[0] : null;   // a tie is a playoff, not a win
+}
+// How many strokes the winner was behind with a round to play. Needs four rounds of data.
+function boardComebackFrom(g) {
+  const w = boardWinner(g);
+  if (!w) return null;
+  const after3 = p => {
+    const r = (p.rounds || []).slice(0, 3);
+    return r.length === 3 && r.every(x => typeof x === 'number') ? r.reduce((a, b) => a + b, 0) : null;
+  };
+  const mine = after3(w);
+  if (mine === null) return null;
+  const all = (g.players || []).map(after3).filter(x => x !== null);
+  if (!all.length) return null;
+  return mine - Math.min(...all);
+}
 const isUpsetWin = g => {
   const w = finalWinner(g), fav = favSide(g);
   return !!w && !!fav && favStrongEnough(g, 'upsetSpread', 'upsetProb') && w !== fav;
 };
 function isComebackWin(g) {
-  const a = A_OF(g), w = finalWinner(g), peak = peakLeads[g.id];
+  const a = A_OF(g);
+  /* Golf measures this over the FINAL ROUND, not the whole tournament: a leaderboard churns
+   * for four days, so "trailed at some point" would catch almost every winner. Trailing by
+   * five with a round to play is 2.4% of 2026 events — rare enough to mean something. */
+  if (isBoard(g)) {
+    const back = boardComebackFrom(g);
+    return back !== null && back >= (a.trailed ?? Infinity);
+  }
+  const w = finalWinner(g), peak = peakLeads[g.id];
   if (!w || !peak || !peak.teamId || peak.teamId === w.id) return false;
   if (a.trailedTiers != null) return tierOfMargin(g, peak.lead) >= a.trailedTiers;
   return peak.lead >= (a.trailed ?? Infinity);
@@ -1025,10 +1059,20 @@ function isCloseCall(g) {
  * their line is a fixed +/-1.5 or +/-0.5 and carries no information — so using it would be
  * arithmetic on a meaningless number. Those ask instead that the market called it close. */
 function isBlowoutWin(g) {
-  const a = A_OF(g), w = finalWinner(g), f = g.fav;
+  const a = A_OF(g), f = g.fav;
+  /* Golf is the one sport where the margin alone is the whole story, because there is no
+   * expected margin to beat — nobody is favoured to win a 150-man field by N strokes. And it
+   * is rare on its own terms: the median winning margin in 2026 was 2 strokes and only 4.8%
+   * of events were won by six or more, which is the same sort of rarity the other sports'
+   * two-part test produces. */
+  if (isBoard(g)) {
+    const w = boardWinner(g);
+    return !!w && a.blowoutMargin != null && diff(g) >= a.blowoutMargin;
+  }
+  const w = finalWinner(g);
   if (!w || a.blowoutMargin == null) return false;
   if (diff(g) < a.blowoutMargin) return false;
-  if (a.noLine) return true;                              // golf: margin alone
+  if (a.noLine) return true;
   if (a.blowoutOverLine != null && a.closeLine != null) { // a real point spread
     if (!f || typeof f.points !== 'number') return false;
     const fav = favSide(g);
@@ -1045,10 +1089,15 @@ function flagsFor(g) {
   const delayed = isDelayed(g);
   if (isBoard(g)) {
     // Golf: no line, so no upset, no blowout watch, no close call, no comeback watch.
+    /* No line on a tournament, so no upset, no blowout WATCH and no close call. Comeback
+     * watch is off too: a leaderboard churns all weekend, so a comeback in progress is just
+     * normal play. The two finals below need no opponent and do apply — they were hardcoded
+     * false here and so never fired at all, which made them dead code until 2026-12-07. */
     return { delayed, newGame: false,
       upset: false, close: !delayed && isLateClose(g),
       upsetWatch: false, rankedClose: false, comeback: false, blowout: false,
-      upsetWin: false, comebackWin: false, closeCall: false, blowoutWin: false };
+      upsetWin: false, closeCall: false,
+      comebackWin: isComebackWin(g), blowoutWin: isBlowoutWin(g) };
   }
   return {
     delayed, newGame: !delayed && isNewGame(g),

@@ -350,6 +350,8 @@ const ESPN = (() => {
       flag: ((a.flag || {}).href) || '',
       score: toPar(c.score),                       // to par for the tournament, null if none
       today: toPar((rounds[round - 1] || {}).displayValue),
+      // To par for each round, so a comeback can be measured against the 54-hole standings.
+      rounds: rounds.map(r => toPar(r.displayValue)),
       pos: Number(c.order) || 0,
       round, thru,
       // "MC", "WD", "DQ" arrive as a status description when ESPN sets one.

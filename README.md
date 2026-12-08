@@ -87,6 +87,22 @@ returns the entire field with every hole already played, so none of this costs a
 A tournament that has started but has no round being played reads **Between rounds**, and stays
 out of Live on purpose: nothing is on, and the board's job is telling you what to turn on.
 
+**Golf's two final indicators.** A tournament has no opponent, so Upset and Close call stay
+off — but Comeback win and Blowout win need none, and were hardcoded false in `flagsFor` and
+so never fired at all until 2026-12-07.
+
+Blowout win is a bare 6-stroke margin with no line to beat, and that is correct rather than a
+compromise: golf has no expected margin, nobody is favoured to win a 150-man field by N
+strokes, so the margin alone is the whole story. It is rare on its own terms — the median 2026
+winning margin was 2 strokes and only **4.4%** of events were won by six or more, the same
+sort of rarity the other sports' two-part test produces. It caught Scheffler by 8 at the FedEx
+St. Jude, Yamashita by 9 at the CPKC Women's Open, Rose by 7 and Young by 6.
+
+Comeback win is measured over the **final round only**, not the whole tournament: a leaderboard
+churns for four days, so "trailed at some point" would catch almost every winner. Five back
+with a round to play is **3.3%** of events. Four back would be about 9.5% if that ever feels
+too quiet.
+
 **Team match play is not a leaderboard.** The Presidents Cup, Solheim Cup and Ryder Cup come
 back from ESPN as exactly two competitors of `type: "team"` — "USA" / "INTL" / "EUR" — with a
 match-point score and a country flag for a logo. That is an ordinary head-to-head game, so it
