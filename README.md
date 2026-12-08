@@ -42,10 +42,38 @@ feed has to be droppable in without touching the rules. If you are about to type
 
 ## What it does
 
-**Fourteen leagues**: NFL, college football, NBA, men's and women's college basketball, WNBA,
-NHL, MLB, MLS, the Premier League, the Champions League, and the PGA, LPGA and DP World tours. Settings controls which ones exist in the
-app at all; the league dropdown picks between the ones you kept, with a **Combine Selected
+**Thirty-nine leagues across nine sports.**
+
+| Sport | Leagues |
+|---|---|
+| Football | NFL, college football, UFL |
+| Basketball | NBA, men's and women's college basketball, WNBA, G League |
+| Hockey | NHL, PWHL, men's and women's college hockey |
+| Baseball | MLB, college baseball, college softball |
+| Soccer | MLS, NWSL, Premier League, La Liga, Serie A, Bundesliga, Ligue 1, Champions League, Europa League, Conference League, men's and women's college soccer |
+| Lacrosse | PLL, men's and women's college lacrosse |
+| Volleyball | men's and women's college volleyball |
+| Tennis | ATP, WTA |
+| Golf | PGA, LPGA, DP World, Korn Ferry, PGA Tour Champions |
+
+A **fresh install starts on the original fourteen** — the eleven team leagues plus the three
+golf tours the app shipped with — and everything added in the multi-sport pass of 2026-12-07
+is off until you tick it. That is not timidity: the combined board gives every checked league
+equal footing, so turning on thirty-nine at once would bury the NFL under college volleyball.
+An existing install keeps whatever it had.
+
+Settings controls which leagues exist in the app at all, grouped by sport with a count per
+sport; the league dropdown picks between the ones you kept, with a **Combine Selected
 Leagues** checkbox that turns it into a multi-select and renders one shared board.
+
+Deliberately left out, and why: **racing** (F1, NASCAR, IndyCar return 22 drivers and a lap
+count but no score and no margin — position and gap are concepts the app does not have),
+**UFC** (two fighters, no score, no clock, nothing to sort on), **Euroleague** (zero games on
+every date tried despite a 200 and a current season), the **FIFA Club World Cup** (stuck on
+season 2025; next in 2029), and the smaller foreign domestic leagues and cups — Liga MX, the
+EFL Championship, the FA and EFL Cups, the Nations League, Eredivisie, Primeira Liga, the
+Scottish Premiership, the Saudi Pro League, Copa Libertadores, the NBL and the AFL. Zane's
+call, 2026-12-07: keep the big European leagues and skip the non-US ones everywhere else.
 
 **Favorites is selectable in combined mode**, alongside whole leagues. Checking it adds your
 favourite teams' games from every enabled league on top of whatever leagues you picked — so
@@ -54,7 +82,8 @@ favourite always shows even if that league's own conference chips would have fil
 and only leagues you actually have a favourite in get fetched for it.
 
 **Tiers.** A tier is how many scoring units separate the teams — football 8 points (one
-possession), baseball and softball 2 runs, hockey and soccer 1 goal with a tie as its own Tier 1.
+possession), baseball and softball 2 runs, hockey and soccer 1 goal with a tie as its own Tier 1,
+lacrosse 3 goals in college and 2 in the PLL. Volleyball and tennis count SETS, and golf strokes.
 Basketball is the deliberate exception and keeps its calibrated reach curve, the margin divided by
 what is still in reach, so its tier moves with the clock as well as the score. Sports with fewer
 steps push their deepest one down the shared 1–6 scale, so a blowout drops about as far whatever
@@ -144,6 +173,94 @@ The cross-sport sort does the rest. `broadcastMinutes` for golf is one day's cov
 Thursday a tournament has hours left and sits at the bottom of its tier, while on Sunday's back
 nine it has about one and rises to the top.
 
+**Volleyball and tennis are "first to N sets"**, which is a third way of measuring a game
+after a clock and an innings count. ESPN puts sets won in `score` for volleyball and the
+points of each set in `linescores`; tennis sends no `score` at all, so sets are counted off
+the per-set `winner` flags and the games of each set stand in for points.
+
+The tier is the set lead, which makes the board read the way the match feels. Level on sets is
+Tier 1, one set up is Tier 2, two sets up is Tier 3 — and two sets up drops a tier further
+when the leader is **also** running away with the set being played. If the TRAILING side is
+the one running away, nothing happens: that is a comeback, not a rout. Tennis splits a one-set
+lead on the same signal, and splits it further in a best of three, where one set is half the
+match, than in a best of five.
+
+How much is left is the **minimum the match can still run** — the sets the leader still needs,
+less how far the current set has got. So 2-1 up in the fourth set reads as nearly over even
+though a fifth may follow, which is the convention baseball already uses for the bottom of the
+ninth. Inside a tier, two sets matches are separated by the set being played: 2-2 at 13-13 in
+the fifth is not 2-2 at 2-9.
+
+Both sports' finals indicators are measured rather than assumed, because a bare sweep means
+nothing — **45% of NCAA women's volleyball matches are 3-0**. Blowout win additionally requires
+every set the winner took to have been a rout: seven points in volleyball (5.9% of matches) and
+four games in tennis (5.5% of 1,881 ATP and WTA matches across four 2026 Grand Slam days).
+Comeback win is a side that lost the first two sets and won: 3.3% in volleyball, 0.9% in
+tennis — rarer there, correctly, because outside the men's draw at a major tennis is best of
+three, where two sets down is already lost.
+
+`peakLeads` needed a special case: in a sets sport `lines` holds the POINTS of each set, not a
+running score, so summing them recorded a peak lead of twenty-odd points in a sport whose score
+tops out at three.
+
+**Tennis is the third data shape**, after head to head and leaderboard. ESPN returns a
+TOURNAMENT whose `groupings` are the draws and whose competitions are individual matches, so
+one event expands into many games — `format: 'draws'` means exactly that, and after the
+expansion a tennis match is an ordinary card. Four things ESPN does not hand over:
+
+- **No `score` on a competitor.** Sets won are counted from the linescores. `tiebreak` holds
+  the tiebreak points, not the set score.
+- **`format.regulation.periods` reads 5 on every match in every draw**, qualifying and doubles
+  included, so it cannot say best of three from best of five. The event's `major` flag, the
+  draw and the round decide it — best of five is men's singles in the main draw of a Grand
+  Slam and nothing else, since even the majors play best of three in qualifying.
+- **Singles carry `athlete`; doubles carry `roster`** with two athletes and no `athlete` at
+  all, so names come from either place. The logo slot takes the player's country flag.
+- **No standings tree and no rankings**, so a seed is the only number a player has. Seeds
+  arrive per match as `curatedRank` and run to 32, not 25, and are shown through a `seeds`
+  flag rather than `hasRankings` — that one would have the rankings endpoints polled forever
+  for a league that publishes nothing.
+
+Two things follow from the tournament being the event. The **same tournament object is served
+by both tour feeds**, so at a Grand Slam the ATP feed carries the women's draws and the WTA
+feed carries the men's; each tour claims only its own draws in the registry or every major
+would show every match twice. Mixed doubles goes to the WTA, arbitrarily but once. And
+**`dates=` filters by event, not by match**: asking for the first Tuesday of the US Open came
+back with every match of the fortnight, the final included — 190 across fifteen days — so the
+day is applied to the matches afterwards in `fetchLeague`. Qualifying is dropped everywhere; it
+is not televised and a Grand Slam qualifying day is several hundred matches.
+
+Tennis filters by **draw** rather than by conference — Singles, Doubles and, for the WTA,
+Mixed — and starts on singles. Those chips need no request at all; they are declared in the
+registry and a tennis match carries its own draw.
+
+The draws double as the **Favorite Players** buckets: a player belongs to the draw their match
+is in, and the list fills from the matches on the board, newest day first, the same way golf's
+player pool does. So it is empty until you have opened a tennis day, while a player you have
+already starred stays starred. A doubles pair is one entry with one id, which is right — you
+follow the pairing.
+
+**Blowout win where there is no line.** ESPN prices none of the leagues added in the
+multi-sport pass — checked across full 2026 seasons, zero priced games in any of them — so
+Upset alert, Upset watch, Close call and Blowout watch cannot fire there, which is correct:
+all four ask what the market thought. Blowout win does not need a market, and leaving it to
+return false everywhere would have been the golf bug again, where two indicators were dead
+code for weeks.
+
+So those leagues test the margin alone, as golf does, and a bare margin has to be calibrated
+or the badge stops meaning anything: women's college lacrosse at the sport's nine goals fired
+on **34.5%** of games. Every threshold in `ALERT_OVERRIDE` is the 95th percentile of that
+league's own 2026 final margins, rounded, which puts Blowout win at 2.5–9.1% across all of
+them. Lacrosse is the reason overrides exist at the league level rather than the sport's: the
+college margins are half again as wide as the PLL's (sd 4.42 and 5.03 against 3.32), so the
+tier unit genuinely differs between leagues of one sport, and the legend says so rather than
+quoting the first league's number for all three.
+
+**Women's college basketball is in the same position and was deliberately left alone.** Its
+blowout test has never fired either, but its 95th-percentile margin is a **57-point** win —
+a number that is correct for that league and would read as nonsense on a card. That is a call
+for Zane, not one to make in passing.
+
 **Alerts and watches.** Two flashing alerts, four live edges, four final edges, plus delayed
 and new-game — the college football app's scheme, ported with its colours and its football
 constants unchanged. Everything "close" is **Tier 1** rather than a fixed margin, so each
@@ -178,7 +295,7 @@ absolutely positioned in the card's left padding rather than taking a flex slot,
 names already truncate on a phone.
 
 **Only televised games.** Settings → TV & Streaming is **one service per thing you can
-actually subscribe to** — 104 of them across 12 groups. ESPN and ESPN2 are separate because
+actually subscribe to** — 110 of them across 12 groups. ESPN and ESPN2 are separate because
 they sit in different cable tiers; you get one regional network and not the other nineteen;
 a club's own app is bought from that club alone, so all sixteen MLB team services are listed
 individually. Groups exist only to keep the list scrollable: ticking a group ticks everything
@@ -188,24 +305,36 @@ That granularity is the point. With MASN ticked a game on MASN shows; tick NESN 
 the same game is hidden. One "regional sports" checkbox could not do that.
 
 Built from a survey of 1,020 games across all fifteen feeds and ten sample days — 200 distinct
-network strings, every one of which routes to a real service. `otherstream` is the catch-all
-and is **on by default**, so a network nobody has seen before can never silently hide a game.
+network strings, every one of which routes to a real service. A second survey over the
+twenty-five leagues added on 2026-12-07 found 70 more strings and six services worth their own
+checkbox: **ION**, **beIN Sports**, the **NBA App** (free, and how most G League games are
+carried), **The Roku Channel**, **Fandango at Home** and **NWSL+**. `otherstream` is the
+catch-all and is **on by default**, so a network nobody has seen before can never silently
+hide a game.
 
 The rule order in `NETWORK_RULES` is load-bearing, and several rules exist only because it was
 wrong before: `NBC Sports BA` is the Bay Area regional network and was reading as NBC, telling
 anyone with an antenna they could watch a game they cannot; `Fox 8` and `FOX32` are local
 affiliates, not Fox; `CACC Network` is a Division II conference, not the ACC Network;
 `WNBA League Pass` was being swallowed by the NBA rule; and `Hudl.com` was filed as an MLB club
-service.
+service. The second survey added one more: **`ESPN Deportes` is a Spanish-language channel,
+not ESPN**, and the `^ESPN` rule was claiming 154 Ligue 1 and tennis games for a channel
+nobody with ESPN can watch them on.
 
 Two services are deliberately absent. **Disney+** appeared on 2 games in 1,020 and both were
 also on ESPN — a simulcast, never the only way to watch anything, so the checkbox could only
 mislead. **NFL Sunday Ticket** is never emitted by ESPN at all; out-of-market NFL is handled by
 the "regional" tag on the card.
 
-Saved settings are migrated **once** and written back, under `tv_v`. It has to be once, because
-old key names overlap new ones: `espn` used to mean the whole ESPN family and now means the
-channel, so migrating on every load would keep handing ESPN2 back to somebody who turned it off.
+Saved settings are migrated **once per version** and written back, under `tv_v`, and the
+migration now knows which version it is coming FROM. That matters: the v1→v2 step expands keys
+through `TV_SPLIT`, because `espn` used to mean the whole ESPN family and now means the
+channel, so running it again on a v2 list would hand ESPN2 back to somebody who turned it off.
+
+v3 adds the six services above, and a saved list written before them cannot mention them. Each
+is ticked only where the group was left exactly as it shipped: somebody with Broadcast TV
+untouched gets ION, somebody who had unticked a cable channel does not silently gain beIN
+Sports, and nobody gains a paid service out of a group they never turned on.
 
 **Rankings.** Settings → Rankings picks the poll per league: AP, Coaches, CFP and CFP Seeds
 for college football, AP and Coaches for college basketball, which is all ESPN publishes.
@@ -254,6 +383,29 @@ wrong. Don't add one.
 list with a heading per league and that league's conferences underneath, so narrowing college
 basketball to the SEC leaves college football showing everything.
 
+**Several leagues have no standings tree at all.** ESPN answers that endpoint with nothing
+for college lacrosse and college soccer, at every level and param tried, and prunes the
+college baseball and softball trees to whatever is in season — softball was down to two
+conferences in December. Two consequences.
+
+Conferences are named by **name** rather than by standings id for the leagues added on
+2026-12-07 (`ownNames` beside the older `own`), because the ids of an out-of-season conference
+cannot be read at all and a guessed id silently drops a chip. Names are stable and are what
+the chip displays anyway.
+
+And a league whose tree comes back empty gets **one bucket named after itself**, which keeps
+it off the filter chips — one group is nothing to filter by — while still giving the Favorite
+Teams picker somewhere to put the teams found in the games. Without it, college lacrosse could
+not be favourited at all. That is the same mechanism sub-D1 basketball already used, lifted
+out of its special case.
+
+**A null odds entry took down four whole leagues.** The European soccer feeds answer with
+`odds: [null]` — a one-element array holding nothing — and reading `.provider` off it threw
+inside `pickOddsItem`, which failed the league's entire fetch rather than one game's line. La
+Liga, Serie A, the Bundesliga, Ligue 1 and women's college soccer returned no games at all
+until 2026-12-07. The list is filtered now. And a league with `pricing: 'none'` no longer
+backfills odds at all, which was a request per game every ten minutes that could only 404.
+
 **Divisions below D1 have their own feed, and need their own request.** Division II football
 is `groups=35` and sub-D1 basketball is `groups=51`; those games appear in no other feed, so
 without the extra call a D2 game does not exist in the app — the chip was there from the start
@@ -287,9 +439,11 @@ on is not a neutral choice. Don't "improve" these; see `upset-alert/notes/QBB-BU
   because one goal is the smallest non-zero margin there is. The fix is a within-tier
   discriminator — start with the moneyline-implied probability, which is verified present on every
   league's odds payload.
-- **Reach constants for the NBA, NCAAW, WNBA and G League.** The ones in `leagues.js` are derived
-  from measured margin volatility, not calibrated. NCAAM's are the real thing.
-- **Tennis, the Olympics** and the rest of the catalog. ESPN serves no Olympics data at all.
+- **Reach constants for the NBA, NCAAW and WNBA.** The ones in `leagues.js` are derived
+  from measured margin volatility, not calibrated. NCAAM's are the real thing, and the G
+  League's rest on a real measurement too — sd 13.70 over 133 games, which is almost exactly
+  NCAAM's 13.46, so its tiers behave like college basketball's rather than the NBA's.
+- **The Olympics.** ESPN serves no Olympics data at all. Tennis shipped on 2026-12-07.
 - **A ranked golf player list.** ESPN's golf standings endpoint returns `children: []` in every
   season tried, so there is no FedExCup to read. The favourite-player picker builds its pool out
   of the tournament fields the app has already loaded instead, newest first. It is empty until

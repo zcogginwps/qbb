@@ -94,10 +94,16 @@ const ESPN = (() => {
     return { favId, points, prob, details: o.details || '' };
   }
 
-  // Prefer DraftKings. Some NBA games carry a second entry named "DraftKings - Live Odds",
-  // so match on the provider id rather than taking items[0].
+  /* Prefer DraftKings. Some NBA games carry a second entry named "DraftKings - Live Odds", so
+   * match on the provider id rather than taking items[0].
+   *
+   * The null filter is load-bearing. The European soccer feeds answer with `odds: [null]` — a
+   * one-element array holding nothing — and reading `.provider` off that threw, which took
+   * down the whole league's fetch rather than one game's line. Caught 2026-12-07 on La Liga,
+   * Serie A, the Bundesliga, Ligue 1 and women's college soccer, all four of which returned
+   * no games at all until this. */
   function pickOddsItem(items) {
-    const list = items || [];
+    const list = (items || []).filter(Boolean);
     return list.find(it => it.provider && String(it.provider.id) === '100') || list[0] || null;
   }
 
@@ -165,7 +171,9 @@ const ESPN = (() => {
     [/^MLB\.TV/i,                                                 'mlbtv'],
     [/NHL\.TV|power play/i,                                       'nhlpass'],
     [/^NFL\+|NFL Plus/i,                                          'nflplus'],
+    [/^NWSL\+/i,                                                  'nwslplus'],
     // --- league-owned CABLE channels, not the passes above ---
+    [/^NBA App|NBAGLeague\.com/i,                                 'nbaapp'],
     [/^NBA TV$/i,                                                 'nbatv'],
     [/^MLB Net/i,                                                 'mlbnet'],
     [/^NHL Net/i,                                                 'nhlnet'],
@@ -194,9 +202,12 @@ const ESPN = (() => {
     [/apple tv/i,                                                 'appletvbase'],
     [/netflix/i,                                                  'netflix'],
     [/^max$|hbo/i,                                                'max'],
+    [/^beIN/i,                                                    'bein'],
+    [/^Fandango/i,                                                'fandango'],
+    [/^Roku/i,                                                    'roku'],
     // --- conference networks. CACC is a Division II conference, so it must lose to the
     //     smaller-conference rule rather than win on the letters "ACC".
-    [/^CACC|MEAC Network|Summit League|Patriot League|NEC Front Row|Ivy League|ASUN|Big Sky TV|SWAC/i, 'confother'],
+    [/^CACC|MEAC Network|Summit League|Patriot League|NEC Front Row|Ivy League|ASUN|Big Sky TV|SWAC|^MWN$|Mountain West Net/i, 'confother'],
     [/^BTN$|B1G Network|Big Ten Network/i,                        'btn'],
     [/SEC Network/i,                                              'secn'],
     [/ACC Network/i,                                              'accn'],
@@ -228,13 +239,14 @@ const ESPN = (() => {
     // --- college streaming. Before the local-affiliate rule, which would eat some of them.
     [/FloSports/i,                                                'flosports'],
     [/Digital Network|Sports Network$|^MIAC|^GLVC|^GAC |^UMAC|Conference TV|^CIAA|Network TV|^NSN$|^NCN$|^MEC TV|^SIAC|^CCIW|^Empire 8|^PAC |^North Coast|Roll Rivers|^Centennial|^Central Dutch|^Rock Athletics|Lakeland University/i, 'confdigital'],
-    [/\.com$|^Hudl|BoxCast|Team 1 Sports|BDG Sports|Athletics$|^TCNJ/i,  'schoolsite'],
+    [/\.com$|^Hudl|BoxCast|Team 1 Sports|BDG Sports|Athletics$|^TCNJ|All-Access|Insider$|^RHStv|MuscoVision/i,  'schoolsite'],
     [/YouTube/i,                                                  'youtube'],
     // --- broadcast: local affiliates first, then the networks themselves. A numbered or
     //     call-sign channel is a local station even when it carries a network's name.
-    [/^[KW][A-Z]{2,4}\b|-TV\b|News First$|Family \d|^Vegas \d|^Utah \d|The Spot|^Gray Media$|^MyMi$|^PTB Live$|^Arizona|^FOX\d|^Fox \d|^NBC \d|^CBS \d|^ABC \d|^CW [A-Z]/i, 'localtv'],
-    [/^(Telemundo|Universo|Tele|Univision|FOX Deportes)\b/i,      'spanish'],
+    [/^[KW][A-Z]{2,4}\b|-TV\b|News First$|Family \d|^Vegas \d|^Utah \d|The Spot|^Gray Media$|^MyMi$|^PTB Live$|^Arizona|^FOX\d|^Fox \d|^NBC \d|^CBS \d|^ABC \d|^CW [A-Z]|^TV\d/i, 'localtv'],
+    [/^(Telemundo|Universo|Tele|Univision|FOX Deportes|ESPN Deportes)\b/i, 'spanish'],
     [/^ABC\b/i,                                                   'abc'],
+    [/^ION\b/i,                                                   'ion'],
     [/^CBSSN|^CBS Sports Net/i,                                   'cbssn'],
     [/^CBS\b/i,                                                   'cbs'],
     [/^NBCSN/i,                                                   'nbcsn'],
@@ -408,7 +420,117 @@ const ESPN = (() => {
     };
   }
 
+  /* ---------- tennis ----------
+   * A tennis event is a TOURNAMENT whose `groupings` are the draws and whose competitions are
+   * individual matches, so one event expands into many games. Each match is an ordinary
+   * two-sided contest once it is pulled out, which is why this returns normal game objects
+   * with `draw` and `bestOf` added rather than a shape of its own.
+   *
+   * Four things ESPN does not hand over, all verified 2026-12-07:
+   *
+   *  - No `score` on a competitor. Sets won are COUNTED from the linescores, each of which
+   *    carries a `winner` flag; `tiebreak` holds the tiebreak points, not the set score.
+   *  - `format.regulation.periods` is 5 on every match in every draw, qualifying and doubles
+   *    included, so it cannot tell best-of-three from best-of-five. The event's `major` flag,
+   *    the draw and the round are what decide it.
+   *  - Singles carry `athlete`; doubles carry `roster` with two athletes and no `athlete` at
+   *    all, which is why names come from either place.
+   *  - No standings tree and no rankings, so a seed (`curatedRank`) is the only number a
+   *    player carries. Seeds run to 32, not 25.
+   *
+   * The same tournament object is served by BOTH tour feeds, so each tour takes only the
+   * draws it claims in the registry or every major would show every match twice.
+   */
+  function parseTennisSide(c) {
+    const ath = c.athlete || null;
+    const roster = c.roster || {};
+    const people = ath ? [ath] : (roster.athletes || []);
+    const sets = (c.linescores || []).map(l => ({
+      games: Number(l.value) || 0,
+      tiebreak: typeof l.tiebreak === 'number' ? l.tiebreak : null,
+      won: l.winner === true,
+    }));
+    const seed = (c.curatedRank || {}).current;
+    const name = ath ? (ath.shortName || ath.displayName || '')
+                     : (roster.shortDisplayName || roster.displayName || '');
+    const full = ath ? (ath.displayName || '')
+                     : (roster.displayName || roster.shortDisplayName || '');
+    return {
+      id: String(c.id || ''),
+      abbr: name,
+      name,
+      full,
+      logo: ((people[0] || {}).flag || {}).href || '',
+      // Seeds sit in the same slot a poll rank would, and run to 32.
+      curated: seed && seed <= 32 ? seed : null,
+      record: '',
+      // Derived, because there is no score field: sets won is how many sets this side took.
+      score: sets.filter(x => x.won).length,
+      lines: sets.map(x => x.games),
+      sets,
+    };
+  }
+
+  /* Best of five is men's singles in the main draw of a Grand Slam, and nothing else — not
+   * qualifying, where even the majors play best of three, and not doubles, whose third set is
+   * a match tiebreak. */
+  function tennisBestOf(ev, comp, draw) {
+    const qual = /qualif/i.test(((comp.round || {}).displayName) || '');
+    return ev.major && !qual && draw === 'mens-singles' ? 5 : 3;
+  }
+
+  function parseTennis(L, ev) {
+    const claimed = (L.draws || []).map(d => d.id);
+    const out = [];
+    for (const grouping of ev.groupings || []) {
+      const draw = ((grouping.grouping || {}).slug) || '';
+      if (claimed.length && !claimed.includes(draw)) continue;
+      for (const comp of grouping.competitions || []) {
+        const round = ((comp.round || {}).displayName) || '';
+        // Qualifying is not televised and a Grand Slam qualifying day is hundreds of matches.
+        if (/qualif/i.test(round)) continue;
+        const cs = comp.competitors || [];
+        const homeC = cs.find(c => c.homeAway === 'home') || cs[0];
+        const awayC = cs.find(c => c.homeAway === 'away') || cs[1];
+        if (!homeC || !awayC) continue;
+        const st = comp.status || {};
+        const type = st.type || {};
+        const home = parseTennisSide(homeC), away = parseTennisSide(awayC);
+        if (!home.name || !away.name) continue;
+        out.push({
+          id: String(comp.id || ''),
+          compId: String(comp.id || ''),
+          league: L.key,
+          format: 'match-set',
+          draw,
+          bestOf: tennisBestOf(ev, comp, draw),
+          date: new Date(comp.startDate || comp.date || ev.date),
+          state: type.state || 'pre',
+          statusName: type.name || '',
+          statusDetail: type.shortDetail || type.detail || '',
+          period: st.period || 0,
+          clock: 0, displayClock: '',
+          home, away, fav: null,
+          tv: parseBroadcast(comp),
+          networks: parseNetworks(comp),
+          name: ev.shortName || ev.name || '',
+          fullName: ev.name || '',
+          /* The card's note line is the only place a tennis match can say WHICH tournament it
+           * belongs to — the status line is spent on the set score — so the tournament and the
+           * round share it. */
+          note: round ? `${ev.shortName || ev.name || ''} · ${round}` : (ev.shortName || ev.name || ''),
+          poss: null,
+          lines: { home: home.lines, away: away.lines },
+        });
+      }
+    }
+    return out;
+  }
+
   function parseEvent(L, ev, spreadCache) {
+    // Tennis: one event is a whole tournament, so this is the one league shape that returns
+    // MANY games. The caller flattens whatever comes back.
+    if (L.format === 'draws') return parseTennis(L, ev);
     /* Team match play — the Presidents Cup, Solheim Cup and Ryder Cup — is NOT a leaderboard.
      * ESPN returns exactly two competitors of `type: "team"` ("USA" / "INTL" / "EUR") with a
      * match-point score and a country flag for a logo: an ordinary head-to-head game. So it

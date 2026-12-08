@@ -561,6 +561,9 @@ body.panel-open { overflow: hidden; }
 /* Sport symbol on a card, shown only when the board actually mixes sports */
 .meta .league { display: inline-flex; align-items: center; gap: 4px; }
 .sporticon { font-style: normal; font-size: 12px; line-height: 1; filter: saturate(.9); }
+/* On a card the icon butts up against the league abbreviation on purpose. As a section
+   heading in Settings it needs room, or it reads "\1F3C8Football". */
+.title .sporticon { margin-right: 5px; }
 
 /* TV & Streaming settings */
 .toggle-list.lead { margin-bottom: 18px; }

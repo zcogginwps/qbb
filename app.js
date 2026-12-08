@@ -9,7 +9,7 @@
  * (leagues.js) and every ESPN url and field name lives in ESPN (espn.js).
  */
 
-const APP_VERSION = '20';
+const APP_VERSION = '21';
 const VERSION_URL = 'version.json';
 const LIVE_POLL_MS = 15000;
 const IDLE_POLL_MS = 60000;
@@ -40,8 +40,8 @@ const lget = (lg, k, fb) => store.get(lkey(lg, k), fb);
 const lset = (lg, k, v) => store.set(lkey(lg, k), v);
 
 /* ---------- selection state ---------- */
-let enabled = new Set(store.get('enabled', LEAGUE_ORDER).filter(k => LEAGUES[k]));
-if (!enabled.size) enabled = new Set(LEAGUE_ORDER);
+let enabled = new Set(store.get('enabled', LEAGUE_DEFAULT).filter(k => LEAGUES[k]));
+if (!enabled.size) enabled = new Set(LEAGUE_DEFAULT);
 let combine = store.get('combine', false);
 let single = store.get('single', null);
 // `multi` holds league keys, and may also hold the pseudo-entry FAVES: checking that in
@@ -210,8 +210,9 @@ let tvOnly = store.get('tv_only', false);
 let tvPkgs = new Set((() => {
   const saved = store.get('tv_pkgs', null);
   if (saved === null) return TV_DEFAULT;
-  if (store.get('tv_v', 1) >= TV_SETTINGS_V) return saved.filter(k => TV_SERVICE[k]);
-  const migrated = tvMigrate(saved);
+  const from = store.get('tv_v', 1);
+  if (from >= TV_SETTINGS_V) return saved.filter(k => TV_SERVICE[k]);
+  const migrated = tvMigrate(saved, from);
   store.set('tv_pkgs', migrated);
   store.set('tv_v', TV_SETTINGS_V);
   return migrated;
@@ -310,27 +311,38 @@ function regionalTitle(g) {
  * Their rows come from the games themselves and are cached with the rest of the group, so
  * the picker keeps them once the season moves on.
  */
+/* Which bucket holds the teams no standings tree accounts for. Three cases, all the same
+ * idea — something that only ever appears in a game is still something the user must be able
+ * to favourite:
+ *
+ *  - a college league with a sub-division chip (the D2 bucket), where the tree covers
+ *    Division I and the feed also carries everyone below it;
+ *  - a league whose tree is EMPTY — college lacrosse and college soccer — where applyGroups
+ *    made a single bucket named after the league and nothing at all is accounted for;
+ *  - tennis, which has no tree either and whose buckets are the DRAWS. A player belongs to
+ *    the draw their match is in, so this one is per game rather than per league.
+ */
+function seedBucket(g) {
+  const lg = g.league;
+  const groups = groupsByLeague[lg] || [];
+  if (g.draw) return groups.find(x => x.id === g.draw) || null;
+  const cg = (LEAGUES[lg] || {}).collegeGroups;
+  if (cg && cg.unknown) return groups.find(x => x.id === cg.unknown.id) || null;
+  return groups.length === 1 && groups[0].seeded ? groups[0] : null;
+}
 function rememberTeams(list) {
-  const touched = new Set();
   for (const g of list) {
     if (isBoard(g)) continue;
-    const cg = (LEAGUES[g.league] || {}).collegeGroups;
-    if (!cg || !cg.unknown || !teamGroup[g.league]) continue;
-    const groups = groupsByLeague[g.league] || [];
-    const bucket = groups.find(x => x.id === cg.unknown.id);
+    const map = teamGroup[g.league];
+    if (!map) continue;
+    const bucket = seedBucket(g);
     if (!bucket) continue;
     for (const t of [g.home, g.away]) {
-      if (teamGroup[g.league].has(t.id)) continue;      // already placed by a real tree
-      if (bucket.teams.some(x => x.id === t.id)) continue;
+      if (!t.id || map.has(t.id)) continue;         // already placed by a real tree
       bucket.teams.push({ id: t.id, name: t.name, full: t.full, abbr: t.abbr,
                           logo: t.logo, conf: bucket.name });
-      touched.add(g.league);
-    }
-  }
-  for (const lg of touched) {
-    // Keep the lookup in step, or the team is in the picker but filters as unplaced.
-    for (const t of (groupsByLeague[lg] || []).find(x => x.id === 'd2').teams) {
-      if (!teamGroup[lg].has(t.id)) teamGroup[lg].set(t.id, 'd2');
+      // Kept in step as we go, or the team is in the picker but filters as unplaced.
+      map.set(t.id, bucket.id);
     }
   }
 }
@@ -383,7 +395,13 @@ async function loadRankings(lg, force) {
 // The rank to show for a team, and the level tag that goes with it. Null when unranked.
 function rankInfo(lg, t) {
   const L = LEAGUES[lg];
-  if (!L.hasRankings || !t) return null;
+  if (!t) return null;
+  /* Tennis has no poll and no standings tree, but every match carries the players' SEEDS in
+   * the same field a curated rank arrives in. Showing those needs no fetching at all, which
+   * is why it is its own flag rather than `hasRankings` — that one would have the rankings
+   * endpoints polled forever for a league that publishes nothing. */
+  if (L.seeds) return t.curated ? { rank: t.curated, level: '' } : null;
+  if (!L.hasRankings) return null;
   const polls = (rankings[lg] || {}).polls || {};
   if (!Object.keys(polls).length) {
     // Nothing loaded yet: ESPN's own curated rank is better than a blank card.
@@ -432,11 +450,20 @@ function applyGroups(lg, raw, extraRaw) {
   const cg = L.collegeGroups;
   let groups;
   if (cg) {
-    // Too many conferences for one chip each. The named ones get their own; the remainder
-    // rolls into a bucket with an honest name (Group of 5, Mid-Major) rather than "Other".
-    const own = cg.own.map(id => raw.find(g => g.id === id)).filter(Boolean);
-    const rest = raw.filter(g => !cg.own.includes(g.id));
-    groups = [...own];
+    /* Too many conferences for one chip each. The named ones get their own; the remainder
+     * rolls into a bucket with an honest name (Group of 5, Mid-Major) rather than "Other".
+     *
+     * `own` names them by standings id and `ownNames` by name, and the leagues added in the
+     * multi-sport pass use the second. Their trees are PRUNED to whatever is in season — the
+     * college softball tree was down to two conferences in December — so the ids of the rest
+     * cannot be read outside the season at all, and a guessed id silently drops a chip.
+     * Names are stable, and are what the chip displays anyway. */
+    const byName = n => raw.find(g => g.name === n);
+    const own = cg.ownNames ? cg.ownNames.map(byName).filter(Boolean)
+                            : cg.own.map(id => raw.find(g => g.id === id)).filter(Boolean);
+    const ownIds = own.map(g => g.id);
+    const rest = raw.filter(g => !ownIds.includes(g.id));
+    groups = own.map(g => ({ ...g, own: true }));
     if (rest.length) {
       // Each team keeps its real conference name, so the picker can still say a team is in
       // the Mountain West even though the chip reads "Group of 5".
@@ -463,6 +490,12 @@ function applyGroups(lg, raw, extraRaw) {
   } else {
     groups = raw;
   }
+  /* A league whose standings tree comes back EMPTY — college lacrosse and college soccer do,
+   * at every level and param tried — gets one bucket named after itself. That keeps it off the
+   * filter chips, since one group is nothing to filter by, while still giving the Favorite
+   * Teams picker somewhere to put the teams rememberTeams() finds in the games. Without it
+   * those leagues could not be favourited at all. */
+  if (!groups.length && !L.format) groups = [{ id: 'all', name: L.label, teams: [], seeded: true }];
   groups = groups.map(g => ({
     ...g,
     short: shortGroupName(g.name),
@@ -492,12 +525,27 @@ function groupIdFor(lg, teamId) {
 // sentinel cannot express it, so the first time groups load for an untouched league the
 // sentinel is replaced by the league's declared starting set.
 function seedDefaultFilters(lg) {
-  const cg = LEAGUES[lg].collegeGroups;
+  const L = LEAGUES[lg];
+  // Tennis: the draws it starts on, which for both tours is singles only.
+  if (L.draws) {
+    const f = filtersFor(lg);
+    if (!f.has('all')) return;
+    f.delete('all');
+    for (const id of L.drawsOn || []) f.add(id);
+    lset(lg, 'filters_v2', [...f]);
+    return;
+  }
+  const cg = L.collegeGroups;
   if (!cg || !cg.defaultOn) return;
   const f = filtersFor(lg);
   if (!f.has('all')) return;                 // the user has already chosen; leave it alone
   f.delete('all');
-  for (const id of cg.defaultOn) f.add(id);
+  // 'own' means "whichever conferences the registry named", resolved against the live tree —
+  // the only thing a league that names them by NAME rather than by id can say here.
+  const start = cg.defaultOn === 'own'
+    ? (groupsByLeague[lg] || []).filter(g => g.own).map(g => g.id)
+    : cg.defaultOn;
+  for (const id of start) f.add(id);
   f.add('fav');
   if (LEAGUES[lg].hasRankings) f.add('top25');
   lset(lg, 'filters_v2', [...f]);
@@ -518,6 +566,17 @@ async function loadGroups(lg) {
   // without this every refresh fires a pointless request per golf league.
   if (LEAGUES[lg].format === 'leaderboard') return;
   if (groupsByLeague[lg] || groupsLoading.has(lg)) return;
+  /* Tennis filters by DRAW rather than by conference, and the draws are declared in the
+   * registry, so there is nothing to fetch — its standings endpoint returns nothing anyway.
+   * The buckets start empty and the Favorite Players list fills from the matches. */
+  const draws = LEAGUES[lg].draws;
+  if (draws) {
+    groupsByLeague[lg] = draws.map(d => ({ id: d.id, name: d.label, short: d.label, teams: [] }));
+    teamGroup[lg] = new Map();
+    seedDefaultFilters(lg);
+    renderFilters();
+    return;
+  }
   const cached = lget(lg, 'groups', null);
   // A cache written before this league gained an extra tree (FCS) has no `extra`, and would
   // otherwise keep that chip missing for a week. Treat it as stale.
@@ -570,6 +629,9 @@ function passesFilters(g) {
   if (f.has('all')) return true;
   if (f.has('fav') && isFavoriteGame(g)) return true;
   if (f.has('top25') && (isTopRanked(lg, g.home) || isTopRanked(lg, g.away))) return true;
+  // A tennis match belongs to a DRAW, which it carries itself — there are no teams to look up
+  // in a tree, and tennis has no tree.
+  if (g.draw) return f.has(g.draw);
   if (!hasGroups(lg)) return true;
   if (!teamGroup[lg]) return true;
   return f.has(groupIdFor(lg, g.home.id)) || f.has(groupIdFor(lg, g.away.id));
@@ -616,6 +678,12 @@ function resetFilters(lg) {
 const isBoard = g => g.format === 'leaderboard';
 // Team match play: a golf event that is a head-to-head game, not a leaderboard.
 const isMatch = g => g.format === 'match';
+/* Volleyball and tennis: head-to-head, but "first to N sets" rather than a clock. The score
+ * on the card is SETS and the points or games of the set being played live in `lines`, which
+ * is what both the tier rule and the within-tier ordering read. */
+const isSets = g => L_OF(g).clock === 'sets' || L_OF(g).clock === 'tennis';
+// A tennis match, which is the one league shape that comes out of a tournament event.
+const isDraw = g => g.format === 'match-set';
 
 // First place against second, and nothing else — people care who wins the thing, not who
 // comes fifth. A tie for the lead is a margin of zero, which is correct: nothing separates
@@ -660,6 +728,44 @@ function outsDone(g) {
   return halves * L.outsPerInning + (typeof b.outs === 'number' ? b.outs : 0);
 }
 
+/* ---- "first to N sets": volleyball and tennis ----
+ * The score on a sets card IS the set count — ESPN puts sets won in `score` for volleyball,
+ * and for tennis we count them off the per-set winner flags — so `diff` already gives the set
+ * lead. What the tier rule and the within-tier ordering also want is the set being PLAYED,
+ * which is the entry in `lines` just past the sets already decided.
+ */
+function setsToWin(g) {
+  const L = L_OF(g);
+  return L.setsToWin || Math.ceil((g.bestOf || 3) / 2);
+}
+// Points (volleyball) or games (tennis) in the set being played. Null between sets.
+function currentSet(g) {
+  const i = g.home.score + g.away.score;
+  const h = ((g.lines || {}).home || [])[i], a = ((g.lines || {}).away || [])[i];
+  if (h == null && a == null) return null;
+  return { home: h || 0, away: a || 0, index: i };
+}
+// How far through the set being played we are, 0..1. Tennis is six games; volleyball is 25,
+// or 15 in a deciding fifth. Both ignore that a set can run past its target.
+function setFraction(g) {
+  const L = L_OF(g), cur = currentSet(g);
+  if (!cur) return 0;
+  const target = L.clock === 'tennis' ? 6
+    : (cur.index === (L.regPeriods - 1) ? L.lastSetPoints : L.setPoints);
+  return Math.min(1, Math.max(cur.home, cur.away) / target);
+}
+/* Is the side that leads on SETS also running away with the set being played? That is the one
+ * thing that pushes a sets match a band deeper. If the TRAILING side is the one running away
+ * with the current set nothing happens, which is right: that is a comeback, not a rout. */
+function runawaySet(g) {
+  const t = L_OF(g).tier;
+  if (!t.runaway) return false;
+  const cur = currentSet(g);
+  if (!cur) return false;
+  const lead = g.home.score > g.away.score ? cur.home - cur.away : cur.away - cur.home;
+  return lead >= t.runaway;
+}
+
 function fractionLeft(g) {
   const L = L_OF(g);
   if (g.state === 'post') return 0;
@@ -680,6 +786,19 @@ function fractionLeft(g) {
    * 1 — so the only honest signal is where we are in the event's own window. It runs three or
    * four days, which puts the Sunday singles near the end and sorts them up the board. */
   if (isMatch(g)) return windowFractionLeft(g);
+  /* Sets sports measure what is left as the MINIMUM the match can still run: the sets the
+   * leader still needs, less how far the current set has got, over the whole minimum length.
+   * So 2-1 up in the fourth set reads as nearly over even though a fifth set may follow —
+   * exactly the convention baseball already uses, where the bottom of the ninth is nearly
+   * over whether or not extra innings are coming. */
+  if (isSets(g)) {
+    const need = setsToWin(g);
+    const ahead = Math.max(g.home.score, g.away.score);
+    const decided = g.home.score + g.away.score;
+    const total = decided + (need - ahead);
+    if (total <= 0) return 0;
+    return Math.max(0, Math.min(1, ((need - ahead) - setFraction(g)) / total));
+  }
   if (L.clock === 'up') return Math.max(0, (L.regMinutes - soccerMinute(g)) / L.regMinutes);
   if (L.clock === 'innings') {
     const total = L.regPeriods * 2 * L.outsPerInning;
@@ -777,6 +896,26 @@ function tierOf(g) {
   // 'strokes': Tier 1 is within `unit` of the lead, and every tier above is another `unit`.
   // Unlike 'one-score' this counts from zero rather than rounding up, so 0-2 is Tier 1,
   // 3-4 Tier 2, 5-6 Tier 3 and so on.
+  /* 'sets'   : volleyball. The band is the set lead plus one — level is Tier 1, one set up is
+   *            Tier 2, two sets up is Tier 3 — and two sets up goes one deeper still when the
+   *            leader is also running away with the set being played.
+   * 'tennis'  : the same idea, except a one-set lead splits on the set being played, and how
+   *            far it splits depends on the match length. One set down in a best of three
+   *            with the next set going away too is as good as over; in a best of five it is
+   *            not, so that case sits a band higher.
+   */
+  if (t.rule === 'sets') {
+    let band = Math.min(m + 1, t.bands);
+    if (band === t.bands - 1 && runawaySet(g)) band = t.bands;
+    return band < t.bands ? band : t.bottomSlot;
+  }
+  if (t.rule === 'tennis') {
+    const band = m === 0 ? 1
+      : m >= 2 ? t.bands
+      : !runawaySet(g) ? 2
+      : (g.bestOf === 3 ? t.bands : 3);
+    return band < t.bands ? band : t.bottomSlot;
+  }
   const band = t.rule === 'tie' ? Math.min(m + 1, t.bands)
     : t.rule === 'strokes' ? Math.min(t.bands, m <= t.unit ? 1 : 2 + Math.floor((m - t.unit - 1) / t.unit))
     : Math.min(Math.max(1, Math.ceil(m / t.unit)), t.bands);
@@ -818,6 +957,11 @@ function isNewGame(g) {
   if (L.clock === 'down') return g.period <= 1 && g.clock >= (L.newGameSeconds || 0);
   if (L.clock === 'up') return soccerMinute(g) <= 3;
   if (L.clock === 'innings') return (g.period || 1) <= 1 && outsDone(g) < 3;
+  if (isSets(g)) {
+    const cur = currentSet(g);
+    const early = L.clock === 'tennis' ? 1 : 4;
+    return (g.home.score + g.away.score) === 0 && (!cur || Math.max(cur.home, cur.away) <= early);
+  }
   return false;
 }
 // Around a period break ESPN flips the clock between 0:00 and the full period length and the
@@ -842,6 +986,15 @@ function bestRanks(g) {
   return [r(g.home), r(g.away)].sort((a, b) => a - b);
 }
 
+/* Inside a tier, two sets matches are separated by the set being PLAYED, because that is
+ * where the tension actually is: 2-2 at 13-13 in the fifth is not 2-2 at 2-9. Zero in every
+ * other sport, so it never changes an ordering that already worked. */
+function innerMargin(g) {
+  if (!isSets(g)) return 0;
+  const cur = currentSet(g);
+  return cur ? Math.abs(cur.home - cur.away) : 0;
+}
+
 function compareGames(a, b) {
   const bucket = g => (g.state === 'in' ? 0 : g.state === 'pre' ? 1 : 2);
   const ba = bucket(a), bb = bucket(b);
@@ -851,7 +1004,8 @@ function compareGames(a, b) {
     // Live: starred first, then tier, then FURTHEST THROUGH the game, then margin.
     // a.tier is set once per render, not here: the comparator runs many times per sort.
     return fav || a.tier - b.tier
-      || throughFraction(b) - throughFraction(a) || diff(a) - diff(b);
+      || throughFraction(b) - throughFraction(a) || diff(a) - diff(b)
+      || innerMargin(a) - innerMargin(b);
   }
   if (ba === 1) {
     // Upcoming: kickoff, then the tightest matchup, then the best-ranked one.
@@ -923,7 +1077,17 @@ function trackPeakLeads(list) {
     if (isBoard(g) || g.state === 'pre') continue;
     const hl = (g.lines || {}).home || [], al = (g.lines || {}).away || [];
     let h = 0, a = 0;
-    for (let i = 0; i < Math.min(hl.length, al.length); i++) {
+    /* In a sets sport `lines` holds the POINTS of each set, not a running score, so summing
+     * them would record a peak lead of twenty-odd points in a sport whose score tops out at
+     * three. The running figure that means anything is sets won, counted over the sets
+     * already DECIDED — the set in progress has no winner yet. */
+    if (isSets(g)) {
+      const decided = g.home.score + g.away.score;
+      for (let i = 0; i < Math.min(decided, hl.length, al.length); i++) {
+        if (hl[i] > al[i]) h++; else if (al[i] > hl[i]) a++;
+        if (h !== a) notePeak(g, h > a ? g.home.id : g.away.id, Math.abs(h - a));
+      }
+    } else for (let i = 0; i < Math.min(hl.length, al.length); i++) {
       h += hl[i]; a += al[i];
       if (h !== a) notePeak(g, h > a ? g.home.id : g.away.id, Math.abs(h - a));
     }
@@ -952,7 +1116,10 @@ function tierOfMargin(g, m) {
     for (let i = 0; i < R.cuts.length; i++) if (a <= R.cuts[i]) { raw = i + 1; break; }
     return raw < t.bands ? raw : t.bottomSlot;
   }
-  const band = t.rule === 'tie' ? Math.min(m + 1, t.bands)
+  // The two sets rules ask about a HYPOTHETICAL margin, so the live-set refinement that
+  // tierOf applies has nothing to read and is deliberately left out here.
+  const band = (t.rule === 'tie' || t.rule === 'sets') ? Math.min(m + 1, t.bands)
+    : t.rule === 'tennis' ? (m === 0 ? 1 : m >= 2 ? t.bands : 2)
     : t.rule === 'strokes' ? Math.min(t.bands, m <= t.unit ? 1 : 2 + Math.floor((m - t.unit - 1) / t.unit))
     : Math.min(Math.max(1, Math.ceil(m / t.unit)), t.bands);
   return band < t.bands ? band : t.bottomSlot;
@@ -1084,7 +1251,22 @@ function isBlowoutWin(g) {
   const w = finalWinner(g);
   if (!w || a.blowoutMargin == null) return false;
   if (diff(g) < a.blowoutMargin) return false;
-  if (a.noLine) return true;
+  /* Sets sports have no line, but a sweep on its own is nowhere near rare enough to mean
+   * anything: 45% of NCAA women's volleyball matches are 3-0. So every set the winner took
+   * has to have been a rout as well, which brings it to 5.9% — the same sort of rarity golf's
+   * six-stroke win has. A set the winner LOST fails outright, so this also quietly requires
+   * the sweep rather than testing for it separately. */
+  if (a.blowoutSetBy != null) {
+    const win = w === g.home ? (g.lines.home || []) : (g.lines.away || []);
+    const lose = w === g.home ? (g.lines.away || []) : (g.lines.home || []);
+    if (!win.length || win.length !== lose.length) return false;
+    return win.every((v, i) => v - lose[i] >= a.blowoutSetBy);
+  }
+  /* `blowoutNoLine` is the same situation one sport down: a league ESPN does not price, in a
+   * sport that otherwise has a line to beat. There is no market half of the test to apply, so
+   * the margin is the whole of it — which is why each of those leagues carries its own
+   * calibrated threshold in ALERT_OVERRIDE rather than the sport's. */
+  if (a.noLine || a.blowoutNoLine) return true;
   if (a.blowoutOverLine != null && a.closeLine != null) { // a real point spread
     if (!f || typeof f.points !== 'number') return false;
     const fav = favSide(g);
@@ -1266,9 +1448,24 @@ async function fetchLeague(lg) {
     if (cal.served && !servedDate && cal.served <= localDateKey()) servedDate = cal.served;
   }
   const seen = new Set();
-  return [...(data.events || []), ...extraEvents]
+  // Every league but tennis gives one game per event. A tennis event is a whole tournament,
+  // so parseEvent hands back an array there and this flattens whatever shape arrives.
+  const out = [...(data.events || []), ...extraEvents]
     .filter(ev => !seen.has(String(ev.id)) && seen.add(String(ev.id)))
-    .map(ev => ESPN.parseEvent(L, ev, oddsCache)).filter(Boolean);
+    .flatMap(ev => {
+      const r = ESPN.parseEvent(L, ev, oddsCache);
+      return !r ? [] : Array.isArray(r) ? r : [r];
+    });
+  /* `dates=` filters by EVENT, and a tennis event is the whole fortnight — asking for the
+   * first Tuesday of the US Open came back with every match of the tournament, final
+   * included, 190 of them across fifteen days. Every other league gets one game per event so
+   * the question never arises. The matches carry their own dates, so the day is applied here
+   * instead. */
+  if (L.format === 'draws') {
+    const want = opt.date || localDateKey();
+    return out.filter(g => localDateKey(g.date) === want);
+  }
+  return out;
 }
 
 async function refresh() {
@@ -1317,7 +1514,11 @@ async function refresh() {
 
 async function backfillOdds(list) {
   const now = Date.now();
+  /* A league ESPN does not price at all — every league added in the multi-sport pass, and
+   * women's college basketball before them — has no line to backfill, so asking costs a
+   * request per game per ten minutes and can only ever 404. */
   const missing = list.filter(g => !g.fav && g.state !== 'pre'
+    && LEAGUES[g.league].pricing !== 'none'
     && now - (oddsAttempts.get(g.id) || 0) > ODDS_RETRY_MS);
   if (!missing.length) return;
   for (const g of missing) oddsAttempts.set(g.id, now);
@@ -1380,6 +1581,10 @@ function periodLabel(g) {
     const day = Math.floor((Date.now() - w.start) / 86400000) + 1;
     return `Day ${Math.min(of, Math.max(1, day))}`;
   }
+  if (isSets(g)) {
+    const cur = currentSet(g);
+    return `Set ${cur ? cur.index + 1 : g.home.score + g.away.score + 1}`;
+  }
   if (L.clock === 'up') return isBreak(g) ? 'HT' : `${soccerMinute(g)}'`;
   if (L.clock === 'innings') {
     const half = (g.bases || {}).topHalf === false ? 'Bot' : 'Top';
@@ -1417,6 +1622,12 @@ function statusHtml(g) {
   }
   const label = periodLabel(g);
   if (isMatch(g)) return `<span class="q">${esc(label)}</span><span class="clock">${esc(g.name || '')}</span>`;
+  // A sets sport has no clock, so the live score of the set being played goes in its place,
+  // in the same away-then-home order as the two rows above it.
+  if (isSets(g)) {
+    const cur = currentSet(g);
+    return `<span class="q">${esc(label)}</span>${cur ? `<span class="clock">${cur.away}-${cur.home}</span>` : ''}`;
+  }
   const showClock = L.clock === 'down' && !/Half|Int|End/.test(label)
     && !(g.period > L.regPeriods && g.clock === 0);
   return `<span class="q">${esc(label)}</span>${showClock ? `<span class="clock">${esc(g.displayClock)}</span>` : ''}`;
@@ -2095,7 +2306,7 @@ function renderPanelHome() {
         <span><span class="count">${esc(pollSummary())}</span><span class="chev">\u203a</span></span>
       </button>
       <button class="cat-btn" data-view="favlist">
-        <span>Favorites<span class="sub">Teams and golfers, starred automatically</span></span>
+        <span>Favorites<span class="sub">Teams and players, starred automatically</span></span>
         <span><span class="count">${teamCount ? `${teamCount} ★` : ''}</span><span class="chev">›</span></span>
       </button>
     </div>
@@ -2145,18 +2356,33 @@ function renderPanelPolls() {
     }).join('');
 }
 
+/* Thirty-nine leagues is too many to scan as one list, so they are grouped under the sport
+ * they belong to — the same grouping the legend and the combined board already use, and the
+ * order LEAGUE_ORDER is written in, so this needs no second list to maintain. */
 function renderPanelLeagues() {
   const month = new Date().getMonth() + 1;
-  els.panelBody.innerHTML = `<p class="panel-note">Unchecked leagues disappear from the app entirely, including from the league dropdown.</p>
-    <ul class="toggle-list">${LEAGUE_ORDER.map(k => {
-      const L = LEAGUES[k];
-      const on = enabled.has(k);
-      return `<li data-league="${k}">
-        <span class="box${on ? ' on' : ''}">${on ? '✓' : ''}</span>
-        <span class="grow"><span class="t-name">${esc(L.label)}</span>
-          <span class="t-sub">${esc(L.short)}${inSeason(k, month) ? ' · in season' : ' · out of season'}</span></span>
-      </li>`;
-    }).join('')}</ul>`;
+  const row = k => {
+    const L = LEAGUES[k], on = enabled.has(k);
+    return `<li data-league="${k}">
+      <span class="box${on ? ' on' : ''}">${on ? '✓' : ''}</span>
+      <span class="grow"><span class="t-name">${esc(L.label)}</span>
+        <span class="t-sub">${esc(L.short)}${inSeason(k, month) ? ' · in season' : ' · out of season'}</span></span>
+    </li>`;
+  };
+  const bySport = new Map();
+  for (const k of LEAGUE_ORDER) {
+    const sp = LEAGUES[k].sport;
+    if (!bySport.has(sp)) bySport.set(sp, []);
+    bySport.get(sp).push(k);
+  }
+  const blocks = [...bySport.entries()].map(([sp, keys]) => {
+    const S = SPORTS[sp] || { label: sp, icon: '' };
+    const n = keys.filter(k => enabled.has(k)).length;
+    return `<div class="title"><i class="sporticon">${S.icon}</i>${esc(S.label)}
+        <span class="t-sub">${n} of ${keys.length} on</span></div>
+      <ul class="toggle-list">${keys.map(row).join('')}</ul>`;
+  }).join('');
+  els.panelBody.innerHTML = `<p class="panel-note">Unchecked leagues disappear from the app entirely, including from the league dropdown.</p>${blocks}`;
 }
 
 function renderPanelTv() {
@@ -2450,9 +2676,26 @@ function renderLegend() {
               on the same scale, counting match points instead of strokes`;
     } else if (t.rule === 'tie') {
       rule = `Tier 1 is a level game, Tier 2 a one-${L.unitName} lead, Tier 3 two, and so on`;
+    } else if (t.rule === 'sets') {
+      rule = `Tier 1 is level on sets, Tier 2 a one-set lead and Tier 3 two — and two sets up
+              drops a tier further still when the leader is running away with the set being
+              played as well`;
+    } else if (t.rule === 'tennis') {
+      rule = `Tier 1 is level on sets. A one-set lead is Tier 2 while the set being played is
+              within ${t.runaway - 1} games and drops when it is not — further in a best of
+              three, where one set is half the match, than in a best of five. Two sets down is
+              the bottom`;
     } else {
-      rule = `Tier 1 is within ${t.unit} (one ${L.unitName}), Tier 2 is ${t.unit + 1}\u2013${t.unit * 2},
-              and so on`;
+      /* Leagues of one sport normally share a unit, which is why this groups by sport at all.
+       * Lacrosse is the exception: its college margins are half again as wide as the PLL's, so
+       * the units really are different and saying "within 2" for all three would be wrong. */
+      const units = lgs.map(k => [LEAGUES[k].short, LEAGUES[k].tier.unit]);
+      rule = new Set(units.map(u => u[1])).size === 1
+        ? `Tier 1 is within ${t.unit} (one ${L.unitName}), Tier 2 is ${t.unit + 1}\u2013${t.unit * 2},
+           and so on`
+        : `Tier 1 is one band of ${L.unitName}s and every tier after that is another of the same
+           width. How wide differs by league, because the margins do \u2014
+           ${units.map(([sh, u]) => `${sh} ${u}`).join(', ')}`;
     }
     const gap = t.bottomSlot > t.bands
       ? ` Its deepest tier sits at ${t.bottomSlot} rather than ${t.bands}, so a blowout drops as

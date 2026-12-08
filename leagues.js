@@ -145,6 +145,40 @@ const ALERTS = {
     upsetProb: 0.70, closeLineProb: 0.60, bigFavProb: 0.80,
     comebackShrink: 2, trailed: 3, blowoutMargin: 3, blowoutOverLine: 3,
   },
+  /* Lacrosse scores like a low-scoring basketball game: 12-13 goals a side, four quarters.
+   * ESPN carries NO betting line for lacrosse at any level (checked across the 2026 college
+   * and PLL seasons: zero priced games), so every indicator that needs one is off. */
+  lacrosse: {
+    late: 4 / 60, lastPart: 0.25, opening: 0.75,
+    noLine: true, comebackShrink: 4, trailed: 5, blowoutMargin: 9,
+  },
+  /* Volleyball and tennis are both "first to N sets", so their windows are expressed in the
+   * same way: `late` lands around the middle of a set that could end the match, `lastPart` at
+   * the start of one, `opening` after the first set.
+   *
+   * Neither has a line anywhere on ESPN, so the upset and close-call indicators are off. The
+   * two that survive are measured in SETS, which is what makes them rare enough to mean
+   * something: in 4,561 NCAA women's volleyball matches a side that lost the first two sets
+   * went on to win 3.3% of the time, and a sweep in which every set was won by seven or more
+   * was 5.9%. A bare sweep would have been 45%, which is why `blowoutSetBy` exists. */
+  volleyball: {
+    late: 1 / 8, lastPart: 0.25, opening: 0.75,
+    noLine: true, comebackShrink: 1, trailed: 2,
+    blowoutMargin: 3, blowoutSetBy: 7,
+  },
+  tennis: {
+    late: 1 / 8, lastPart: 0.25, opening: 0.75,
+    noLine: true, comebackShrink: 1, trailed: 2,
+    /* Straight sets AND every set won by four games or more, so 6-2 6-1 counts and 6-4 7-5
+     * does not. Measured over 1,881 completed ATP and WTA matches from four 2026 Grand Slam
+     * days: four games fires on 5.5% of them, which is the same rarity volleyball's 5.9% and
+     * golf's 4.8% have. Five games was tried first and gave 1.2%, and three gave 16.5%.
+     *
+     * Comeback wins are rarer here than in volleyball, 0.9% against 3.3%, and that is correct
+     * rather than mistuned: outside the men's draw at a major, tennis is best of three, where
+     * being two sets down means the match is already lost. */
+    blowoutMargin: 2, blowoutSetBy: 4,
+  },
   golf: {
     late: 2 / 18, lastPart: 0, opening: 1,
     // No line on a tournament, so no upset, no blowout watch and no close call. Comeback
@@ -153,8 +187,67 @@ const ALERTS = {
     noLine: true, trailed: 5, blowoutMargin: 6,
   },
 };
-// Only the Late Close Game window differs inside a sport, because regulation lengths do.
-const ALERT_LATE = { nba: 5 / 48 };
+/* Per-league overrides of a sport's alert constants. There are two reasons one exists.
+ *
+ * The first is regulation length: the NBA plays 48 minutes and college basketball 40, so the
+ * same "last five minutes" is a different fraction of the game.
+ *
+ * The second is margins, and it is why most of these are here. Blowout Win is a two-part test
+ * — a wide margin AND the market having called it close — but ESPN prices none of the leagues
+ * added in the multi-sport pass, so there is no market half to test. Those leagues fall back
+ * to the margin alone, exactly as golf does, and a bare margin has to be calibrated or the
+ * badge stops meaning anything: women's college lacrosse at the sport's nine goals fired on
+ * 34.5% of games. Every threshold below is the 95th percentile of that league's own 2026
+ * final margins, rounded, so Blowout Win lands in the same few-percent band it has in golf
+ * (4.8%), volleyball (5.9%) and tennis (5.5%).
+ *
+ * Women's college basketball is in the same position and is deliberately NOT changed here.
+ * Its blowout test has never fired, and its 95th percentile is a 57-point win — a number that
+ * is correct for that league and would read as nonsense on a card. That is Zane's call, not
+ * one to make in passing.
+ */
+const ALERT_OVERRIDE = {
+  nba:    { late: 5 / 48 },
+  // measured n=43,  mean 9.7,  p95 19 -> 21, which is three scores
+  ufl:    { blowoutNoLine: true, blowoutMargin: 21 },
+  // measured n=143, mean 12.3, p95 34
+  gleague:{ blowoutNoLine: true, blowoutMargin: 35 },
+  // the PWHL's own p95 is 4 but over 18 games, so it borrows the men's college number
+  pwhl:   { blowoutNoLine: true, blowoutMargin: 5 },
+  ncaamh: { blowoutNoLine: true, blowoutMargin: 5 },   // n=232, p95 5
+  ncaawh: { blowoutNoLine: true, blowoutMargin: 7 },   // n=210, p95 7
+  cbase:  { blowoutNoLine: true, blowoutMargin: 13 },  // n=1884, p95 13
+  csoft:  { blowoutNoLine: true, blowoutMargin: 11 },  // n=1293, p95 11
+  ncaams: { blowoutNoLine: true, blowoutMargin: 4 },   // n=692, p95 4
+  ncaaws: { blowoutNoLine: true, blowoutMargin: 5 },   // n=984, p95 5
+  // lacrosse already carries noLine at the sport level; only the width differs by league
+  ncaaml: { blowoutMargin: 15 },   // n=289, p95 15 (nine fired on 21.5%)
+  ncaawl: { blowoutMargin: 17 },   // n=594, p95 17 (nine fired on 34.5%)
+  pll:    { blowoutMargin: 11 },   // n=14,  p95 11
+};
+
+/* One soccer league, from a label, a short label, an ESPN slug and optionally 'none' where
+ * ESPN carries no line. Everything else about a soccer league is the same everywhere, so it
+ * is written once here rather than twelve times below. */
+function soccerLeagues(table) {
+  const out = {};
+  for (const [key, [label, short, slug, pricing]] of Object.entries(table)) {
+    out[key] = {
+      label, short, sport: 'soccer', slug, groups: null,
+      calendar: 'day',
+      clock: 'up', regMinutes: 90, periodNames: ['1st', '2nd'],
+      broadcastMinutes: 115,
+      tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
+      unitName: 'goal', unitDiv: 1, demoBase: 1,
+      hasRankings: false,
+      // `spread` is a coarse +/-0.5 goal line and carries no information, so the favourite
+      // always comes from the moneyline. 'none' means ESPN prices the league not at all.
+      pricing: pricing || 'moneyline',
+      collegeGroups: null,
+    };
+  }
+  return out;
+}
 
 const LEAGUES = {
   // ---------------- football ----------------
@@ -214,6 +307,22 @@ const LEAGUES = {
       // Power 4 and ranked games to begin with; G5, Independents, FCS and Div 2 are opt-in.
       defaultOn: ['8', '5', '4', '1'],
     },
+  },
+
+  /* The spring league. Day-based rather than week-based on purpose: the UFL feed carries no
+   * usable week calendar, and a league that plays Saturday and Sunday reads fine on a date
+   * picker. ESPN prices none of its games. */
+  ufl: {
+    label: 'UFL', short: 'UFL', sport: 'football', slug: 'ufl', groups: null,
+    calendar: 'day',
+    clock: 'down', regPeriods: 4, periodSeconds: 900, periodNames: ['1st', '2nd', '3rd', '4th'],
+    breakAfter: 2, breakLabel: 'Half',
+    newGameSeconds: 720,
+    broadcastMinutes: 180,
+    tier: { rule: 'one-score', unit: 8, bands: 6, bottomSlot: 6 },
+    unitName: 'score', unitDiv: 8, demoBase: 20,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,
   },
 
   // ---------------- basketball ----------------
@@ -307,6 +416,25 @@ const LEAGUES = {
     collegeGroups: null,                 // 2 conferences
   },
 
+  /* The NBA's development league: 4 x 12 like the NBA, and the one new league whose reach
+   * curve rests on a real measurement — final-margin sd 13.70 over 133 games, median total
+   * 234, taken in the multi-sport design pass. That is almost exactly NCAAM's 13.46, so its
+   * tiers behave like college basketball's rather than the NBA's. */
+  gleague: {
+    label: 'G League', short: 'G League', sport: 'basketball', slug: 'nba-development',
+    groups: null,
+    calendar: 'day',
+    clock: 'down', regPeriods: 4, periodSeconds: 720, periodNames: ['1st', '2nd', '3rd', '4th'],
+    breakAfter: 2, breakLabel: 'Half',
+    newGameSeconds: 600,
+    broadcastMinutes: 140,
+    tier: { rule: 'reach', bands: 4, bottomSlot: 5 },
+    reach: reachFor(13.70, 48, 234),
+    unitName: 'poss', unitDiv: 3, demoBase: 95,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,
+  },
+
   // ---------------- hockey ----------------
   nhl: {
     label: 'NHL', short: 'NHL', sport: 'hockey', slug: 'nhl', groups: null,
@@ -324,6 +452,52 @@ const LEAGUES = {
     collegeGroups: null,                 // 4 divisions
   },
 
+  /* The three other hockey leagues share the NHL's tier rule unchanged — a tie is Tier 1 and
+   * every goal is another tier — because the rule has no constant to calibrate. None of them
+   * is priced anywhere on ESPN. College hockey is three 20-minute periods like the NHL.
+   *
+   * Conference chips come from each league's own standings tree at runtime, so men's college
+   * hockey gets its seven conferences and the women's league, which ESPN keeps as one flat
+   * table of 45 teams, correctly gets none. */
+  pwhl: {
+    label: 'PWHL', short: 'PWHL', sport: 'hockey', slug: 'pwhl', groups: null,
+    calendar: 'day',
+    clock: 'down', regPeriods: 3, periodSeconds: 1200, periodNames: ['1st', '2nd', '3rd'],
+    breakAfter: 0, breakLabel: 'Int',
+    newGameSeconds: 1080,
+    broadcastMinutes: 150,
+    tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
+    unitName: 'goal', unitDiv: 1, demoBase: 2,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,
+  },
+  ncaamh: {
+    label: "Men's College Hockey", short: 'NCAA M Hockey',
+    sport: 'hockey', slug: 'mens-college-hockey', groups: null,
+    calendar: 'day',
+    clock: 'down', regPeriods: 3, periodSeconds: 1200, periodNames: ['1st', '2nd', '3rd'],
+    breakAfter: 0, breakLabel: 'Int',
+    newGameSeconds: 1080,
+    broadcastMinutes: 150,
+    tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
+    unitName: 'goal', unitDiv: 1, demoBase: 2,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,
+  },
+  ncaawh: {
+    label: "Women's College Hockey", short: 'NCAA W Hockey',
+    sport: 'hockey', slug: 'womens-college-hockey', groups: null,
+    calendar: 'day',
+    clock: 'down', regPeriods: 3, periodSeconds: 1200, periodNames: ['1st', '2nd', '3rd'],
+    breakAfter: 0, breakLabel: 'Int',
+    newGameSeconds: 1080,
+    broadcastMinutes: 150,
+    tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
+    unitName: 'goal', unitDiv: 1, demoBase: 2,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,
+  },
+
   // ---------------- baseball ----------------
   mlb: {
     label: 'MLB', short: 'MLB', sport: 'baseball', slug: 'mlb', groups: null,
@@ -338,36 +512,170 @@ const LEAGUES = {
     collegeGroups: null,                 // 6 divisions
   },
 
+  /* College baseball and softball share MLB's two-run tier rule. Softball plays SEVEN
+   * innings, not nine, which is the only structural difference and the only reason these are
+   * two entries rather than one.
+   *
+   * `collegeGroups` here names conferences by NAME rather than by standings id, which is new.
+   * Those two trees are pruned to the conferences currently in play — in December they were
+   * down to four and two — so the ids of the rest cannot be read at all outside the season,
+   * and guessing them would silently drop a chip. Names are stable, are what the chips
+   * already display, and are resolved against the tree at runtime exactly as ids are.
+   * `standingsParam` is deliberately absent: these feeds reject `group=50` by answering with
+   * a SINGLE conference, which is how the ids came to be misread in the first place. */
+  cbase: {
+    label: 'College Baseball', short: 'NCAA BSB', sport: 'baseball', slug: 'college-baseball',
+    groups: null,
+    calendar: 'day',
+    clock: 'innings', regPeriods: 9, outsPerInning: 3,
+    broadcastMinutes: 180,
+    tier: { rule: 'one-score', unit: 2, bands: 6, bottomSlot: 6 },
+    unitName: 'run', unitDiv: 1, demoBase: 3,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: {
+      ownNames: ['Southeastern Conference', 'Big 10 Conference', 'Big 12 Conference',
+                 'Atlantic Coast Conference'],
+      rest: { id: 'mid', label: 'Mid', title: 'Every other Division I conference' },
+      defaultOn: 'own',
+    },
+  },
+  csoft: {
+    label: 'College Softball', short: 'NCAA SB', sport: 'baseball', slug: 'college-softball',
+    groups: null,
+    calendar: 'day',
+    clock: 'innings', regPeriods: 7, outsPerInning: 3,
+    broadcastMinutes: 150,
+    tier: { rule: 'one-score', unit: 2, bands: 6, bottomSlot: 6 },
+    unitName: 'run', unitDiv: 1, demoBase: 3,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: {
+      ownNames: ['Southeastern Conference', 'Big 10 Conference', 'Big 12 Conference',
+                 'Atlantic Coast Conference'],
+      rest: { id: 'mid', label: 'Mid', title: 'Every other Division I conference' },
+      defaultOn: 'own',
+    },
+  },
+
   // ---------------- soccer ----------------
-  mls: {
-    label: 'MLS', short: 'MLS', sport: 'soccer', slug: 'usa.1', groups: null,
+  /* Twelve soccer leagues with identical rules, so the rules are written once. Every one is
+   * two 45-minute halves scored in goals, a tie is Tier 1 and each goal is another tier, and
+   * `spread` is a coarse +/-0.5 goal line that says nothing — so the favourite comes from the
+   * moneyline. The only thing that differs between them is the slug, the label, and whether
+   * ESPN prices the league at all.
+   *
+   * MLS, the Premier League and the Champions League were spelled out individually before
+   * this and resolve to exactly the same objects they did then.
+   *
+   * The college leagues carry no line and no standings tree — ESPN answers that endpoint with
+   * an empty tree for both — so they get no conference chips, and their Favorite Teams list
+   * is built from the teams that turn up in the games instead.
+   */
+  ...soccerLeagues({
+    mls:        ['MLS',                  'MLS',       'usa.1'],
+    nwsl:       ['NWSL',                 'NWSL',      'usa.nwsl'],
+    epl:        ['Premier League',       'EPL',       'eng.1'],
+    laliga:     ['La Liga',              'La Liga',   'esp.1'],
+    seriea:     ['Serie A',              'Serie A',   'ita.1'],
+    bundesliga: ['Bundesliga',           'Bundes',    'ger.1'],
+    ligue1:     ['Ligue 1',              'Ligue 1',   'fra.1'],
+    ucl:        ['Champions League',     'UCL',       'uefa.champions'],
+    uel:        ['Europa League',        'UEL',       'uefa.europa'],
+    uecl:       ['Conference League',    'UECL',      'uefa.europa.conf'],
+    ncaams:     ["Men's College Soccer", 'NCAA M Soc', 'usa.ncaa.m.1', 'none'],
+    ncaaws:     ["Women's College Soccer", 'NCAA W Soc', 'usa.ncaa.w.1', 'none'],
+  }),
+
+  // ---------------- lacrosse ----------------
+  /* Four quarters scored in goals, which makes it baseball's rule with a wider unit. The
+   * design doc pencilled in two goals per tier by analogy to baseball; that was wrong, and it
+   * was measured instead. Final-margin sd over the 2026 season: men's college 4.42 (n=569),
+   * women's college 5.03 (n=1,156), the PLL 3.32 (n=43). MLB's is 3.00 at a unit of two, so
+   * holding unit/sd constant gives three goals for the college leagues and two for the PLL,
+   * whose margins really are tighter. Quarters are 15 minutes in college and 12 in the PLL.
+   *
+   * ESPN answers the lacrosse standings endpoint with an empty tree at every level and param
+   * tried, so the college leagues get no conference chips and seed their Favorite Teams list
+   * from the games. The PLL's tree is real: two four-team conferences.
+   */
+  pll: {
+    label: 'Premier Lacrosse League', short: 'PLL', sport: 'lacrosse', slug: 'pll', groups: null,
     calendar: 'day',
-    clock: 'up', regMinutes: 90, periodNames: ['1st', '2nd'],
-    broadcastMinutes: 115,
-    tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
-    unitName: 'goal', unitDiv: 1, demoBase: 1,
-    hasRankings: false, pricing: 'moneyline',   // `spread` is a coarse goal line
-    collegeGroups: null,                 // 2 conferences
-  },
-  epl: {
-    label: 'Premier League', short: 'EPL', sport: 'soccer', slug: 'eng.1', groups: null,
-    calendar: 'day',
-    clock: 'up', regMinutes: 90, periodNames: ['1st', '2nd'],
-    broadcastMinutes: 115,
-    tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
-    unitName: 'goal', unitDiv: 1, demoBase: 1,
-    hasRankings: false, pricing: 'moneyline',
-    collegeGroups: null,                 // one flat table: the chips are hidden for this league
-  },
-  ucl: {
-    label: 'Champions League', short: 'UCL', sport: 'soccer', slug: 'uefa.champions', groups: null,
-    calendar: 'day',
-    clock: 'up', regMinutes: 90, periodNames: ['1st', '2nd'],
-    broadcastMinutes: 115,
-    tier: { rule: 'tie', unit: 1, bands: 6, bottomSlot: 6 },
-    unitName: 'goal', unitDiv: 1, demoBase: 1,
-    hasRankings: false, pricing: 'moneyline',
+    clock: 'down', regPeriods: 4, periodSeconds: 720, periodNames: ['1st', '2nd', '3rd', '4th'],
+    breakAfter: 2, breakLabel: 'Half',
+    newGameSeconds: 600,
+    broadcastMinutes: 150,
+    tier: { rule: 'one-score', unit: 2, bands: 6, bottomSlot: 6 },
+    unitName: 'goal', unitDiv: 1, demoBase: 10,
+    hasRankings: false, pricing: 'none',
     collegeGroups: null,
+  },
+  ncaaml: {
+    label: "Men's College Lacrosse", short: 'NCAA M Lax',
+    sport: 'lacrosse', slug: 'mens-college-lacrosse', groups: null,
+    calendar: 'day',
+    clock: 'down', regPeriods: 4, periodSeconds: 900, periodNames: ['1st', '2nd', '3rd', '4th'],
+    breakAfter: 2, breakLabel: 'Half',
+    newGameSeconds: 720,
+    broadcastMinutes: 150,
+    tier: { rule: 'one-score', unit: 3, bands: 6, bottomSlot: 6 },
+    unitName: 'goal', unitDiv: 1, demoBase: 10,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,
+  },
+  ncaawl: {
+    label: "Women's College Lacrosse", short: 'NCAA W Lax',
+    sport: 'lacrosse', slug: 'womens-college-lacrosse', groups: null,
+    calendar: 'day',
+    clock: 'down', regPeriods: 4, periodSeconds: 900, periodNames: ['1st', '2nd', '3rd', '4th'],
+    breakAfter: 2, breakLabel: 'Half',
+    newGameSeconds: 720,
+    broadcastMinutes: 150,
+    tier: { rule: 'one-score', unit: 3, bands: 6, bottomSlot: 6 },
+    unitName: 'goal', unitDiv: 1, demoBase: 10,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,
+  },
+
+  // ---------------- volleyball ----------------
+  /* First to three sets, sets to 25 and a fifth to 15. ESPN puts SETS WON in `score` and the
+   * points of each set in `linescores`, so both halves of the tier rule come out of one
+   * request. See the 'sets' rule in app.js: the band is the set lead, bumped a step when the
+   * leader is also running away with the set being played.
+   *
+   * Four bands with the deepest in Tier 5, the same shape basketball uses, so a volleyball
+   * match never pushes a one-score football game down the board.
+   *
+   * The women's league has 32 Division I conferences, which is far too many chips, so the
+   * five majors get their own and the rest roll into Mid — by NAME rather than by id, since
+   * the volleyball ids are not the basketball ones. The men's league has nine conferences in
+   * all and gets a chip each.
+   */
+  ncaawv: {
+    label: "Women's College Volleyball", short: 'NCAA W VB',
+    sport: 'volleyball', slug: 'womens-college-volleyball', groups: null,
+    calendar: 'day',
+    clock: 'sets', setsToWin: 3, setPoints: 25, lastSetPoints: 15, regPeriods: 5,
+    broadcastMinutes: 120,
+    tier: { rule: 'sets', bands: 4, bottomSlot: 5, runaway: 7 },
+    unitName: 'set', unitDiv: 1, demoBase: 1,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: {
+      ownNames: ['Atlantic Coast Conference', 'Big Ten Conference', 'Southeastern Conference',
+                 'Big 12 Conference', 'Big East Conference'],
+      rest: { id: 'mid', label: 'Mid', title: 'Every other Division I conference' },
+      defaultOn: 'own',
+    },
+  },
+  ncaamv: {
+    label: "Men's College Volleyball", short: 'NCAA M VB',
+    sport: 'volleyball', slug: 'mens-college-volleyball', groups: null,
+    calendar: 'day',
+    clock: 'sets', setsToWin: 3, setPoints: 25, lastSetPoints: 15, regPeriods: 5,
+    broadcastMinutes: 120,
+    tier: { rule: 'sets', bands: 4, bottomSlot: 5, runaway: 7 },
+    unitName: 'set', unitDiv: 1, demoBase: 1,
+    hasRankings: false, pricing: 'none',
+    collegeGroups: null,              // nine conferences in all: a chip each is reasonable
   },
 };
 
@@ -402,23 +710,102 @@ LEAGUES.lpga = { ...GOLF, label: 'LPGA', short: 'LPGA', slug: 'lpga' };
 // ESPN still calls the DP World Tour "eur". Korn Ferry is 'ntw'; 'web.com' is a dead slug
 // that 400s, in case anyone is tempted by the old name.
 LEAGUES.dpwt = { ...GOLF, label: 'DP World Tour', short: 'DP World', slug: 'eur' };
+// Korn Ferry is 'ntw'. PGA Tour Champions is 'champions-tour'. Both return a current season
+// and full hole detail, and both ride the leaderboard engine with nothing changed.
+LEAGUES.kft  = { ...GOLF, label: 'Korn Ferry Tour', short: 'Korn Ferry', slug: 'ntw' };
+LEAGUES.pgac = { ...GOLF, label: 'PGA Tour Champions', short: 'Champions', slug: 'champions-tour' };
 
-const LEAGUE_ORDER = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'mlb', 'mls', 'epl', 'ucl',
-                      'pga', 'lpga', 'dpwt'];
+/* ---------- tennis ----------
+ * The third data shape in the app, after head-to-head and leaderboard. ESPN returns a
+ * TOURNAMENT whose `groupings` are the draws (men's singles, women's doubles, mixed) and
+ * whose competitions are individual matches. Each match is an ordinary two-sided contest, so
+ * `format: 'draws'` means only "expand this event into its matches" — after that a tennis
+ * match is a normal card.
+ *
+ * Three things ESPN does NOT give you, all verified 2026-12-07:
+ *
+ *  - There is no `score` on a competitor. Sets won have to be counted from the linescores,
+ *    where each set carries a `winner` flag and a `tiebreak` point count.
+ *  - `format.regulation.periods` reads 5 on every match in every draw, qualifying and
+ *    doubles included, so it cannot say whether a match is best of three or five. The event's
+ *    `major` flag plus the draw plus the round is what actually decides that.
+ *  - There is no standings tree: that endpoint returns nothing, so there are no rankings and
+ *    no player list to build a picker from. Seeds arrive per match as `curatedRank`.
+ *
+ * The SAME tournament object is served by both tour feeds, so at a Grand Slam the ATP feed
+ * carries the women's draws and the WTA feed carries the men's. Each tour therefore claims
+ * only its own draws, or every major would show every match twice. Mixed doubles is claimed
+ * by the WTA, arbitrarily but once.
+ *
+ * Qualifying rounds are dropped everywhere. They are not televised and a Grand Slam qualifying
+ * day is several hundred matches.
+ */
+const TENNIS = {
+  sport: 'tennis', format: 'draws', groups: null, collegeGroups: null,
+  calendar: 'day',
+  clock: 'tennis',
+  broadcastMinutes: 150,
+  // Same shape as volleyball and basketball: four bands, deepest in Tier 5.
+  tier: { rule: 'tennis', bands: 4, bottomSlot: 5, runaway: 3 },
+  unitName: 'set', unitDiv: 1, demoBase: 0,
+  // No poll anywhere, but every match carries both players' SEEDS, which the card shows in
+  // the slot a rank would use. `hasRankings` would have the rankings endpoints polled for a
+  // league that publishes nothing, so this is a flag of its own.
+  hasRankings: false, seeds: true, pricing: 'none',
+};
+LEAGUES.atp = { ...TENNIS, label: 'ATP Tour', short: 'ATP', slug: 'atp',
+  draws: [{ id: 'mens-singles', label: 'Singles' }, { id: 'mens-doubles', label: 'Doubles' }],
+  drawsOn: ['mens-singles'] };
+LEAGUES.wta = { ...TENNIS, label: 'WTA Tour', short: 'WTA', slug: 'wta',
+  draws: [{ id: 'womens-singles', label: 'Singles' }, { id: 'womens-doubles', label: 'Doubles' },
+          { id: 'mixed-doubles', label: 'Mixed' }],
+  drawsOn: ['womens-singles'] };
+
+
+/* Dropdown order, and the order leagues stack in on a combined board: by sport, in the order
+ * the sports are listed below, with the biggest league of each sport first. */
+const LEAGUE_ORDER = [
+  'nfl', 'ncaaf', 'ufl',
+  'nba', 'ncaam', 'ncaaw', 'wnba', 'gleague',
+  'nhl', 'pwhl', 'ncaamh', 'ncaawh',
+  'mlb', 'cbase', 'csoft',
+  'mls', 'nwsl', 'epl', 'laliga', 'seriea', 'bundesliga', 'ligue1', 'ucl', 'uel', 'uecl',
+  'ncaams', 'ncaaws',
+  'pll', 'ncaaml', 'ncaawl',
+  'ncaawv', 'ncaamv',
+  'atp', 'wta',
+  'pga', 'lpga', 'dpwt', 'kft', 'pgac',
+];
+
+/* What a FRESH install starts with: the eleven leagues and three golf tours the app shipped
+ * with. Everything added in the multi-sport pass of 2026-12-07 is off until the user ticks it
+ * in Settings, because the combined board gives every checked league equal footing — turning
+ * on thirty-nine leagues at once would bury the NFL under college volleyball. An existing
+ * install has its own saved list and is not touched. */
+const LEAGUE_DEFAULT = ['nfl', 'ncaaf', 'nba', 'ncaam', 'ncaaw', 'wnba', 'nhl', 'mlb',
+                        'mls', 'epl', 'ucl', 'pga', 'lpga', 'dpwt'];
 
 for (const key of LEAGUE_ORDER) LEAGUES[key].key = key;
 for (const key of LEAGUE_ORDER) {
   const base = ALERTS[LEAGUES[key].sport];
-  if (base) LEAGUES[key].alerts = { ...base, ...(ALERT_LATE[key] ? { late: ALERT_LATE[key] } : {}) };
+  if (base) LEAGUES[key].alerts = { ...base, ...(ALERT_OVERRIDE[key] || {}) };
 }
 
 // Roughly when each league has games, so Settings can say so and the default selection can
 // prefer a league that is actually playing. Month numbers are 1-based and inclusive; a span
 // that wraps the new year is written high-to-low.
 const SEASONS = {
-  nfl: [9, 2], ncaaf: [8, 1], nba: [10, 6], ncaam: [11, 4], ncaaw: [11, 4],
-  wnba: [5, 10], nhl: [10, 6], mlb: [3, 10], mls: [2, 12], epl: [8, 5], ucl: [9, 6],
-  pga: [1, 11], lpga: [1, 11], dpwt: [1, 12],
+  nfl: [9, 2], ncaaf: [8, 1], ufl: [3, 6],
+  nba: [10, 6], ncaam: [11, 4], ncaaw: [11, 4], wnba: [5, 10], gleague: [11, 4],
+  nhl: [10, 6], pwhl: [11, 5], ncaamh: [10, 4], ncaawh: [9, 3],
+  mlb: [3, 10], cbase: [2, 6], csoft: [2, 6],
+  mls: [2, 12], nwsl: [3, 11], epl: [8, 5], laliga: [8, 5], seriea: [8, 5],
+  bundesliga: [8, 5], ligue1: [8, 5], ucl: [9, 6], uel: [9, 5], uecl: [9, 5],
+  ncaams: [8, 12], ncaaws: [8, 12],
+  pll: [5, 9], ncaaml: [2, 5], ncaawl: [2, 5],
+  ncaawv: [8, 12], ncaamv: [1, 5],
+  atp: [1, 11], wta: [1, 11],
+  pga: [1, 11], lpga: [1, 11], dpwt: [1, 12], kft: [1, 10], pgac: [1, 11],
 };
 function inSeason(key, month) {
   const s = SEASONS[key];
@@ -446,6 +833,22 @@ const GROUP_SHORT = {
   'Coastal Athletic Association': 'CAA',
   'Atlantic 10 Conference': 'A-10',
   'Eastern Conference': 'East',
+  'Big 10 Conference': 'Big Ten',
+  'Hockey East': 'Hockey East',
+  'National Collegiate Hockey Conference': 'NCHC',
+  'Central Collegiate Hockey Association': 'CCHA',
+  'East Coast Athletic Conference': 'ECAC',
+  'Atlantic Hockey America': 'AHA',
+  'Mountain Pacific Sports Federation': 'MPSF',
+  'Midwestern Intercollegiate Volleyball Association': 'MIVA',
+  'Eastern Intercollegiate Volleyball Association': 'EIVA',
+  'Southern Intercollegiate Athletic Conference': 'SIAC',
+  'Conference Carolinas': 'Carolinas',
+  'East Coast Conferencce': 'ECC',
+  'The Ivy League': 'Ivy',
+  'The Summit League': 'Summit',
+  'Metro Conference': 'Metro',
+  'United Athletic Conference': 'UAC',
   'Western Conference': 'West',
 };
 function shortGroupName(name) {
@@ -468,6 +871,9 @@ const SPORTS = {
   hockey:     { label: 'Hockey',     icon: '🏒' },
   baseball:   { label: 'Baseball',   icon: '⚾' },
   soccer:     { label: 'Soccer',     icon: '⚽' },
+  lacrosse:   { label: 'Lacrosse',   icon: '🥍' },
+  volleyball: { label: 'Volleyball', icon: '🏐' },
+  tennis:     { label: 'Tennis',     icon: '🎾' },
   golf:       { label: 'Golf',       icon: '⛳' },
 };
 const sportOf = key => SPORTS[(LEAGUES[key] || {}).sport] || { label: '', icon: '' };
@@ -497,6 +903,7 @@ const TV_GROUPS = [
   { key: 'broadcast', label: 'Broadcast TV', sub: 'Free over the air', on: true, services: [
     { key: 'abc', label: 'ABC' }, { key: 'cbs', label: 'CBS' }, { key: 'nbc', label: 'NBC' },
     { key: 'fox', label: 'Fox' }, { key: 'cw', label: 'The CW' },
+    { key: 'ion', label: 'ION' },
     { key: 'spanish', label: 'Spanish language', sub: 'Telemundo, Universo, Univision' },
     { key: 'localtv', label: 'Local stations', sub: 'call-sign and numbered channels' },
   ]},
@@ -508,10 +915,12 @@ const TV_GROUPS = [
     { key: 'usa', label: 'USA Network' }, { key: 'cbssn', label: 'CBS Sports Network' },
     { key: 'nbcsn', label: 'NBC Sports Network' }, { key: 'cnbc', label: 'CNBC' },
     { key: 'golfch', label: 'Golf Channel' },
+    { key: 'bein', label: 'beIN Sports' },
   ]},
   { key: 'leaguech', label: 'League channels', sub: 'League-owned, but cable channels', on: true, services: [
     { key: 'nflnet', label: 'NFL Network' }, { key: 'mlbnet', label: 'MLB Network' },
     { key: 'nhlnet', label: 'NHL Network' }, { key: 'nbatv', label: 'NBA TV' },
+    { key: 'nbaapp', label: 'NBA App', sub: 'free, and how most G League games are carried' },
   ]},
   { key: 'confnet', label: 'Conference networks', sub: 'Carriage varies a lot by provider', on: true, services: [
     { key: 'btn', label: 'Big Ten Network' }, { key: 'secn', label: 'SEC Network' },
@@ -548,6 +957,8 @@ const TV_GROUPS = [
     { key: 'mlspass', label: 'MLS Season Pass', sub: 'an Apple TV add-on' },
     { key: 'netflix', label: 'Netflix' },
     { key: 'max', label: 'HBO Max' },
+    { key: 'roku', label: 'The Roku Channel' },
+    { key: 'fandango', label: 'Fandango at Home' },
   ]},
   { key: 'leaguepass', label: 'League passes', sub: 'Out-of-market, each bought separately', on: false, services: [
     { key: 'mlbtv', label: 'MLB.TV' },
@@ -555,6 +966,7 @@ const TV_GROUPS = [
     { key: 'wnbapass', label: 'WNBA League Pass' },
     { key: 'nhlpass', label: 'NHL Power Play' },
     { key: 'nflplus', label: 'NFL+' },
+    { key: 'nwslplus', label: 'NWSL+' },
   ]},
   { key: 'mlbteam', label: 'MLB team services', sub: 'Sold by the club, one at a time', on: false, services: [
     { key: 't_angels', label: 'Angels.TV' }, { key: 't_braves', label: 'BravesVision' },
@@ -616,7 +1028,7 @@ const TV_DEFAULT = TV_SERVICES.filter(sv => sv.on).map(sv => sv.key);
  * app.js. It has to be once, because the old keys and the new ones overlap: `espn` used to
  * mean the whole ESPN family and now means the channel, so expanding it on every load would
  * keep handing back ESPN2 and ESPNU to someone who had deliberately unticked them. */
-const TV_SETTINGS_V = 2;        // bump when the service keys change shape again
+const TV_SETTINGS_V = 3;        // bump when the service keys change shape again
 const TV_SPLIT = {
   espn: ['espn', 'espn2', 'espnu', 'espnews'],
   fs: ['fs1', 'fs2'],
@@ -631,16 +1043,37 @@ const TV_SPLIT = {
   disney: [],          // dropped: a simulcast of ESPN, never the only way to watch anything
   sunday: [],          // dropped: ESPN never emits it
 };
-function tvMigrate(saved) {
+/* Services added AFTER a settings version, keyed by the version that introduced them. A
+ * saved list written before then cannot mention them, so each is ticked only where the user
+ * had left its group exactly as it shipped. Someone who has Broadcast TV untouched gets ION;
+ * someone who had unticked a cable channel does not silently gain beIN Sports, and nobody
+ * gains a paid service out of a group they never turned on. */
+const TV_ADDED = {
+  3: ['ion', 'bein', 'nbaapp', 'roku', 'fandango', 'nwslplus'],
+};
+
+/* `from` is the version the saved list was written at, and it matters. The v1 -> v2 step
+ * EXPANDS keys through TV_SPLIT, because `espn` used to mean the whole family; running that
+ * step again on a v2 list would hand ESPN2 and ESPNU back to somebody who had deliberately
+ * turned them off, which is the whole reason this is versioned rather than run every load. */
+function tvMigrate(saved, from) {
   const out = new Set();
   const add = (k, top) => {
     // A key that was split is expanded only at the top level of a migration, never when it
     // arrives as one of the pieces.
-    if (top && TV_SPLIT[k]) { for (const piece of TV_SPLIT[k]) add(piece, false); return; }
+    if (top && from < 2 && TV_SPLIT[k]) { for (const piece of TV_SPLIT[k]) add(piece, false); return; }
     if (TV_SERVICE[k]) { out.add(k); return; }
     const g = TV_GROUPS.find(x => x.key === k);
     if (g) for (const sv of g.services) out.add(sv.key);
   };
   for (const k of saved || []) add(k, true);
+  for (let v = Math.max(2, from) + 1; v <= TV_SETTINGS_V; v++) {
+    for (const key of TV_ADDED[v] || []) {
+      const sv = TV_SERVICE[key];
+      if (!sv) continue;
+      const siblings = TV_SERVICES.filter(x => x.group === sv.group && x.key !== key && x.on);
+      if (siblings.length && siblings.every(x => out.has(x.key))) out.add(key);
+    }
+  }
   return [...out];
 }
